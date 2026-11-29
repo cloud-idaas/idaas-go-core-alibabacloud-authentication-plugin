@@ -22,7 +22,6 @@ import (
 	"time"
 
 	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
-	eiam "github.com/alibabacloud-go/eiam-20211201/v2/client"
 	"github.com/alibabacloud-go/tea/dara"
 	"github.com/aliyun/credentials-go/credentials"
 	"github.com/cloud-idaas/idaas-go-core-sdk/config"
@@ -36,9 +35,9 @@ import (
 
 type eiamTokenClient interface {
 	GenerateOauthTokenWithOptions(
-		request *eiam.GenerateOauthTokenRequest,
+		request *eiamTokenRequest,
 		runtime *dara.RuntimeOptions,
-	) (*eiam.GenerateOauthTokenResponse, error)
+	) (*eiamTokenResponse, error)
 }
 
 type credentialFactory func() (credentials.Credential, error)
@@ -79,7 +78,7 @@ var (
 type AlibabaCloudPlugin = CredentialProvider
 
 // NewCredentialProvider creates a provider backed by the Alibaba Cloud default
-// credential chain and the official EIAM SDK.
+// credential chain and the official Alibaba Cloud OpenAPI runtime.
 func NewCredentialProvider() *CredentialProvider {
 	return newCredentialProvider(
 		defaultCredentialFactory,
@@ -93,7 +92,7 @@ func defaultCredentialFactory() (credentials.Credential, error) {
 }
 
 func defaultClientFactory(config *openapi.Config) (eiamTokenClient, error) {
-	return eiam.NewClient(config)
+	return newEIAMTokenClient(config)
 }
 
 func newCredentialProvider(
@@ -231,7 +230,7 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 		return nil, sdkerrors.NewClientError(errCodeEIAMClient, "failed to create the EIAM client", safeErrorCause(err))
 	}
 
-	request := &eiam.GenerateOauthTokenRequest{
+	request := &eiamTokenRequest{
 		InstanceId:    dara.String(cfg.InstanceId),
 		ApplicationId: dara.String(cfg.ClientId),
 		Audience:      dara.String(parsedScope.audience),

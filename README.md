@@ -37,7 +37,7 @@ to acquire an OAuth2 access token.
 
 The Core SDK loads configuration and coordinates token caching/refresh;
 this plugin obtains the Alibaba Cloud credential and calls EIAM
-`GenerateOauthToken`.
+`GenerateOauthToken`. The official OpenAPI runtime handles request signing.
 
 ## Requirements
 
@@ -52,11 +52,12 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 
 ### Dependencies
 
-| Module | Minimum version |
+| Module | Version used |
 |---|---|
 | [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.2 |
-| [`alibabacloud-go/eiam-20211201/v2`](https://github.com/alibabacloud-go/eiam-20211201) | v2.15.9 |
-| [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.5 |
+| [`darabonba-openapi/v2`](https://github.com/alibabacloud-go/darabonba-openapi) | v2.1.16 |
+| [`tea`](https://github.com/alibabacloud-go/tea) | v1.4.0 |
+| [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.13 |
 
 ## Installation
 
@@ -198,7 +199,7 @@ go run ./samples/plugin_authentication.go \
 | Error code | Cause |
 |---|---|
 | `AlibabaCloudCredentialError` | The Alibaba Cloud default credential chain could not find a credential |
-| `EIAMClientError` | EIAM SDK client creation failed |
+| `EIAMClientError` | EIAM OpenAPI client creation failed |
 | `GenerateOAuthTokenError` | The EIAM `GenerateOauthToken` API call failed |
 | `InvalidTokenResponse` | EIAM returned an incomplete, empty, or expired token |
 

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
-	eiam "github.com/alibabacloud-go/eiam-20211201/v2/client"
 	"github.com/alibabacloud-go/tea/dara"
 	"github.com/aliyun/credentials-go/credentials"
 	"github.com/cloud-idaas/idaas-go-core-sdk/config"
@@ -42,16 +41,16 @@ func (fakeCloudCredential) GetCredential() (*credentials.CredentialModel, error)
 }
 
 type fakeTokenClient struct {
-	response *eiam.GenerateOauthTokenResponse
+	response *eiamTokenResponse
 	err      error
-	request  *eiam.GenerateOauthTokenRequest
+	request  *eiamTokenRequest
 	runtime  *dara.RuntimeOptions
 }
 
 func (f *fakeTokenClient) GenerateOauthTokenWithOptions(
-	request *eiam.GenerateOauthTokenRequest,
+	request *eiamTokenRequest,
 	runtime *dara.RuntimeOptions,
-) (*eiam.GenerateOauthTokenResponse, error) {
+) (*eiamTokenResponse, error) {
 	f.request = request
 	f.runtime = runtime
 	return f.response, f.err

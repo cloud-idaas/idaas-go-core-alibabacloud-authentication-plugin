@@ -24,12 +24,14 @@ import (
 	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 )
 
 type parityWire struct {
+	body    string
 	request *domain.HttpRequest
 	err     error
 }
@@ -45,7 +47,11 @@ func (c *parityWire) ExecuteContext(ctx context.Context, r *domain.HttpRequest) 
 	if c.err != nil {
 		return nil, c.err
 	}
-	return &domain.HttpResponse{StatusCode: 200, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(`{"RequestId":"mock-request","TokenResponse":{"AccessToken":"mock-token","TokenType":"bearer","ExpiresIn":60,"IssuedTokenType":"issued"}}`)}, nil
+	body := c.body
+	if body == "" {
+		body = `{"RequestId":"mock-request","TokenResponse":{"AccessToken":"mock-token","TokenType":"bearer","ExpiresIn":60,"IssuedTokenType":"issued"}}`
+	}
+	return &domain.HttpResponse{StatusCode: 200, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(body)}, nil
 }
 func (*parityWire) Get(string, map[string]string) (*domain.HttpResponse, error) { panic("unexpected") }
 func (*parityWire) Post(string, map[string]string, interface{}) (*domain.HttpResponse, error) {
@@ -68,11 +74,24 @@ func TestOfficialSDKWireUserAgentAndSnapshot(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if r.GetTokenType() != "Bearer" || r.GetAccessToken() != "mock-token" {
+	if r.GetTokenType() != "Bearer" || r.GetAccessToken() != "mock-token" || r.GetIssuedTokenType() != "issued" {
 		t.Fatal(r)
 	}
 	if wire.request == nil {
 		t.Fatal("official SDK bypassed configured client")
+	}
+	endpoint, err := url.Parse(wire.request.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := endpoint.Query()
+	if wire.request.Method != "POST" || endpoint.Scheme != "https" || endpoint.Host != "eiam.cn-hangzhou.aliyuncs.com" || endpoint.Path != "/" {
+		t.Fatal("EIAM RPC route changed")
+	}
+	for key, want := range map[string]string{"InstanceId": "instance", "ApplicationId": "client", "Audience": "a", "ScopeValues.1": "read", "ScopeValues.2": "write"} {
+		if query.Get(key) != want {
+			t.Errorf("EIAM query %s changed", key)
+		}
 	}
 	ua := ""
 	for k, v := range wire.request.Headers {
@@ -238,5 +257,22 @@ func TestPluginFinalUserAgentLimits(t *testing.T) {
 	p := newCredentialProvider(func() (credentials.Credential, error) { return fakeCloudCredential{}, nil }, func(*openapi.Config) (eiamTokenClient, error) { t.Fatal("oversized UA reached SDK"); return nil, nil }, time.Now)
 	if _, e := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig()); e == nil {
 		t.Fatal("plugin suffix bypasses total limit")
+	}
+}
+
+func TestOfficialSDKRejectsMalformedTokenFields(t *testing.T) {
+	wire := &parityWire{body: `{"TokenResponse":{"AccessToken":"synthetic-sensitive-value","TokenType":"Bearer","ExpiresIn":"not-a-number"}}`}
+	p := newCredentialProvider(func() (credentials.Credential, error) {
+		return credentials.NewCredential(&credentials.Config{Type: dara.String("access_key"), AccessKeyId: dara.String("test-id"), AccessKeySecret: dara.String("test-secret")})
+	}, func(c *openapi.Config) (eiamTokenClient, error) {
+		c.HttpClient.(*coreHTTPBridge).client = wire
+		return defaultClientFactory(c)
+	}, time.Now)
+	got, err := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+	if got != nil || err == nil {
+		t.Fatal("malformed token response accepted")
+	}
+	if strings.Contains(err.Error(), "synthetic-sensitive-value") || errors.Unwrap(err) != nil {
+		t.Fatal("malformed response material escaped in error")
 	}
 }

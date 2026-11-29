@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Dependency upgrade
 
+- Use the official OpenAPI runtime for EIAM token generation, preserving standard token fields and Go 1.18 support without a WebSocket dependency.
 - Upgrade the Core SDK dependency to the published `v0.1.0-beta.2`, including its module checksums. Verify releases without a local workspace or replacement modules.
 
 ### Changed

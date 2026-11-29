@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	eiam "github.com/alibabacloud-go/eiam-20211201/v2/client"
 	"github.com/alibabacloud-go/tea/dara"
 	"github.com/cloud-idaas/idaas-go-core-sdk/constants"
 	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
@@ -64,7 +63,7 @@ func TestMapTokenResponse(t *testing.T) {
 			}
 		})
 	}
-	for _, r := range []*eiam.GenerateOauthTokenResponse{nil, {}, {Body: &eiam.GenerateOauthTokenResponseBody{}}} {
+	for _, r := range []*eiamTokenResponse{nil, {}, {Body: &eiamTokenBody{}}} {
 		if _, e := mapTokenResponse(r, now, now); e == nil {
 			t.Fatal("incomplete accepted")
 		}
@@ -75,10 +74,10 @@ func tokenResponse(
 	accessToken *string,
 	expiresIn *int64,
 	tokenType *string,
-) *eiam.GenerateOauthTokenResponse {
-	return &eiam.GenerateOauthTokenResponse{
-		Body: &eiam.GenerateOauthTokenResponseBody{
-			TokenResponse: &eiam.GenerateOauthTokenResponseBodyTokenResponse{
+) *eiamTokenResponse {
+	return &eiamTokenResponse{
+		Body: &eiamTokenBody{
+			TokenResponse: &eiamTokenData{
 				AccessToken: accessToken,
 				ExpiresIn:   expiresIn,
 				TokenType:   tokenType,
@@ -91,10 +90,10 @@ func TestMapTokenResponseValidationRetainsRequestID(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	for _, tt := range []struct {
 		name      string
-		response  *eiam.GenerateOauthTokenResponse
+		response  *eiamTokenResponse
 		causeCode string
 	}{
-		{name: "missing token", response: &eiam.GenerateOauthTokenResponse{Body: &eiam.GenerateOauthTokenResponseBody{}}},
+		{name: "missing token", response: &eiamTokenResponse{Body: &eiamTokenBody{}}},
 		{name: "empty token", response: tokenResponse(dara.String(""), dara.Int64(60), dara.String("Bearer"))},
 		{name: "missing lifetime", response: tokenResponse(dara.String("token"), nil, dara.String("Bearer"))},
 		{name: "invalid type", response: tokenResponse(dara.String("token"), dara.Int64(60), dara.String("DPoP")), causeCode: constants.InvalidTokenType},

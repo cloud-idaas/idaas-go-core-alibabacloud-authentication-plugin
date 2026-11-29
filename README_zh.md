@@ -31,7 +31,7 @@ IDaaS EIAM
 ```
 
 Core SDK 加载配置并协调令牌缓存/刷新；本插件获取阿里云凭证并调用
-EIAM `GenerateOauthToken`。
+EIAM `GenerateOauthToken`，请求签名由官方 OpenAPI 运行库处理。
 
 ## 环境要求
 
@@ -44,11 +44,12 @@ EIAM `GenerateOauthToken`。
 
 ### 依赖项
 
-| 模块 | 最低版本 |
+| 模块 | 使用版本 |
 |---|---|
 | [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.2 |
-| [`alibabacloud-go/eiam-20211201/v2`](https://github.com/alibabacloud-go/eiam-20211201) | v2.15.9 |
-| [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.5 |
+| [`darabonba-openapi/v2`](https://github.com/alibabacloud-go/darabonba-openapi) | v2.1.16 |
+| [`tea`](https://github.com/alibabacloud-go/tea) | v1.4.0 |
+| [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.13 |
 
 ## 安装
 
@@ -186,7 +187,7 @@ go run ./samples/plugin_authentication.go \
 | 错误码 | 原因 |
 |---|---|
 | `AlibabaCloudCredentialError` | 阿里云默认凭证链未找到凭证 |
-| `EIAMClientError` | EIAM SDK 客户端创建失败 |
+| `EIAMClientError` | EIAM OpenAPI 客户端创建失败 |
 | `GenerateOAuthTokenError` | EIAM `GenerateOauthToken` API 调用失败 |
 | `InvalidTokenResponse` | EIAM 返回了不完整、为空或已过期的令牌 |
 
