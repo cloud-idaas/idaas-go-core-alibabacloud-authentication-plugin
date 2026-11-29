@@ -15,6 +15,8 @@
 package alibabacloud
 
 import (
+	"context"
+	"encoding/json"
 	stderrors "errors"
 
 	"github.com/alibabacloud-go/tea/dara"
@@ -27,11 +29,23 @@ const (
 	errCodeEIAMClient             = "EIAMClientError"
 	errCodeGenerateOAuthToken     = "GenerateOAuthTokenError"
 	errCodeInvalidTokenResponse   = "InvalidTokenResponse"
+	errCodeUnsafeSDKDebug         = "UnsafeSDKDebugConfiguration"
 )
 
 func translateSDKError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if cause := safeErrorCause(err); cause != nil {
+		return cause
+	}
+	var credentialErr *sdkerrors.CredentialError
+	if stderrors.As(err, &credentialErr) {
+		return newCloudCredentialError(credentialErr)
+	}
 	code := errCodeGenerateOAuthToken
 	statusCode := 0
+	var data *string
 
 	var daraErr *dara.SDKError
 	if stderrors.As(err, &daraErr) {
@@ -41,6 +55,7 @@ func translateSDKError(err error) error {
 		if daraErr.StatusCode != nil {
 			statusCode = *daraErr.StatusCode
 		}
+		data = daraErr.Data
 	} else {
 		var teaErr *tea.SDKError
 		if stderrors.As(err, &teaErr) {
@@ -50,14 +65,61 @@ func translateSDKError(err error) error {
 			if teaErr.StatusCode != nil {
 				statusCode = *teaErr.StatusCode
 			}
+			data = teaErr.Data
 		}
 	}
 
+	if safeDiagnosticValue(code) == "" {
+		code = errCodeGenerateOAuthToken
+	}
+	requestID := sdkErrorRequestID(data)
+	// Upstream messages and causes may contain credentials or response bodies.
+	// Keep only bounded diagnostic fields and the public error classification.
 	if statusCode >= 500 {
-		return sdkerrors.NewServerError(code, "EIAM GenerateOauthToken request failed", statusCode, err)
+		return sdkerrors.NewServerError(code, "EIAM GenerateOauthToken request failed", statusCode, nil).WithRequestId(requestID)
 	}
 	if statusCode >= 400 {
-		return sdkerrors.NewClientError(code, "EIAM GenerateOauthToken request failed", err)
+		return sdkerrors.NewClientError(code, "EIAM GenerateOauthToken request failed", nil).WithRequestId(requestID)
 	}
-	return sdkerrors.NewHttpError(code, "EIAM GenerateOauthToken request failed", statusCode, err)
+	return sdkerrors.NewHttpError(code, "EIAM GenerateOauthToken request failed", statusCode, nil).WithRequestId(requestID)
+}
+
+func newCloudCredentialError(err error) *sdkerrors.CredentialError {
+	return sdkerrors.NewCredentialError(errCodeAlibabaCloudCredential, "failed to obtain an Alibaba Cloud credential", safeErrorCause(err))
+}
+
+func safeErrorCause(err error) error {
+	switch {
+	case stderrors.Is(err, context.Canceled):
+		return context.Canceled
+	case stderrors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func sdkErrorRequestID(data *string) string {
+	if data == nil || len(*data) > 64<<10 {
+		return ""
+	}
+	var fields struct {
+		RequestID string `json:"RequestId"`
+	}
+	if json.Unmarshal([]byte(*data), &fields) != nil {
+		return ""
+	}
+	return safeDiagnosticValue(fields.RequestID)
+}
+
+func safeDiagnosticValue(value string) string {
+	if len(value) > 128 {
+		return ""
+	}
+	for _, c := range value {
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return ""
+		}
+	}
+	return value
 }

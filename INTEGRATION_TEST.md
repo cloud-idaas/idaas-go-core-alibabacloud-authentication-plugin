@@ -4,7 +4,7 @@
 
 Integration tests exercise the plugin against the real Alibaba Cloud EIAM
 `GenerateOauthToken` API. They are guarded by the `integration` build tag and
-are skipped unless credentials and a configuration file are provided.
+are skipped when credentials or the default configuration are unavailable. An explicitly selected configuration that cannot be loaded fails the run.
 
 ## Prerequisites
 
@@ -61,6 +61,13 @@ Example configuration:
 | pluginName | ✓ | Must be `alibabacloudPluginCredentialProvider`; with any other value the Core SDK cannot resolve this plugin |
 | httpConfiguration.connectTimeout / readTimeout | ✗ | Optional, in milliseconds; valid range 2000-60000, `0` inherits the default |
 
+For authorized Hangzhou preproduction testing, explicitly set `openApiEndpoint` to
+`eiam-pre.cn-hangzhou.aliyuncs.com` and use a network that can reach that service.
+TLS verification and port 443 remain required. Diagnose `OpenApiEndpointNotFound`
+as local endpoint validation, separately from service errors such as `InvalidVersion`.
+When comparing with the official SDK, preserve its original API version/action and
+signing header values through any custom HTTP adapter.
+
 ## Running the tests
 
 ### Option 1: helper script (recommended)
@@ -78,8 +85,10 @@ Or with an explicit config path:
 ### Option 2: plain `go test`
 
 ```bash
-go test -v -tags=integration -run TestIntegration
+go test -count=1 -v -tags=integration -run TestIntegration
 ```
+
+The script selects configuration in this order: command-line argument, `IDAAS_CONFIG_FILE`, then the default path, and passes it to the test process. For plain `go test`, set `IDAAS_CONFIG_FILE=/path/to/config.json` to select a file. An explicitly selected file that cannot be loaded fails the test; only an unavailable default file without an explicit selection is skipped. The script disables test caching so each run performs a fresh check.
 
 ## Test cases
 

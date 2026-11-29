@@ -21,3 +21,8 @@ generated coverage files, or environment-specific configuration. Keep public
 API changes backward compatible unless a breaking release has been agreed.
 
 By participating, you agree to follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
+
+## Releases
+
+Follow [RELEASE.md](RELEASE.md) for dependency ordering, version tags and
+published-module verification. CI validates changes but does not publish them.

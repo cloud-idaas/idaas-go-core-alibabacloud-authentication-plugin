@@ -20,7 +20,7 @@ fi
 echo "OK: Alibaba Cloud credentials are set"
 
 # Configuration file path
-CONFIG_FILE=${1:-"config/integration-config.json"}
+CONFIG_FILE=${1:-${IDAAS_CONFIG_FILE:-"config/integration-config.json"}}
 
 if [ ! -f "$CONFIG_FILE" ]; then
     echo "Error: config file not found: $CONFIG_FILE"
@@ -53,7 +53,7 @@ echo "  Running integration tests"
 echo "=========================================="
 echo ""
 
-go test -v -tags=integration -run TestIntegration
+IDAAS_CONFIG_FILE="$CONFIG_FILE" go test -count=1 -v -tags=integration -run TestIntegration
 
 echo ""
 echo "=========================================="

@@ -46,7 +46,7 @@ EIAM `GenerateOauthToken`。
 
 | 模块 | 最低版本 |
 |---|---|
-| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.1 |
+| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.2 |
 | [`alibabacloud-go/eiam-20211201/v2`](https://github.com/alibabacloud-go/eiam-20211201) | v2.15.9 |
 | [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.5 |
 
@@ -89,7 +89,7 @@ go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 | idaasInstanceId | 是 | IDaaS EIAM 实例 ID |
 | clientId | 是 | IDaaS 应用 ID |
 | scope | 是 | 一个或多个 `audience\|scopeValue` 对（最长 4096 字符，最多 100 个值，单一 audience） |
-| openApiEndpoint | 是 | 官方 EIAM Endpoint（`eiam.<region>.aliyuncs.com` 或 `eiam-vpc.<region>.aliyuncs.com`）。可直接写裸 host，运行时自动补全为 `https://`；显式 scheme 时仅允许 `https` |
+| openApiEndpoint | 是 | 官方 EIAM Endpoint（`eiam.<region>.aliyuncs.com` 或 `eiam-vpc.<region>.aliyuncs.com`），以及显式配置的杭州预发地址 `eiam-pre.cn-hangzhou.aliyuncs.com`。可直接写裸 host，运行时自动补全为 `https://`；显式 scheme 时仅允许 `https` |
 | identityType | 是 | 必须为 `CLIENT` |
 | authnMethod | 是 | 必须为 `plugin`（Go Core SDK 枚举值，大小写不敏感） |
 | pluginName | 是 | 必须为 `alibabacloudPluginCredentialProvider` |
@@ -107,6 +107,12 @@ go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 | httpConfiguration.readTimeout | 10000 | 2000–60000 ms | HTTP 读取超时 |
 
 超时单位为毫秒。`0` 使用默认值；超出范围的值会在启动时被拒绝。
+
+## Core 对齐兼容性
+
+本次改造依赖已发布的 Core SDK `v0.1.0-beta.2` 或兼容的后续版本。`GetIDaaSCredential`、`GetIDaaSCredentialWithContext` 和 `GetIDaaSCredentialWithConfig` 均返回 `(*credential.IDaaSTokenResponse, error)`，实现 Core 的普通、Context 和配置快照插件接口。这是 Beta API 的不兼容变更：Core 和本插件须配套升级，新旧契约不能混用；使用时无需本地 workspace。
+
+`ExpiresAt == nil` 表示未提供绝对期限，由 Core 按调用开始时间加 `ExpiresIn` 推导；显式零、负数或已过期时间戳会被拒绝。自定义包装类型须显式返回内嵌的标准响应。Core 的通用凭证提供者接口保持不变。
 
 ## 使用
 
@@ -173,6 +179,7 @@ go run ./samples/plugin_authentication.go \
 | `ReadTimeoutNotValid` | `readTimeout` 不在 2000–60000 ms 范围内 |
 | `InvalidScope` | Scope 为空、超过 4096 字符、超过 100 个值，或格式错误（非 `audience\|scopeValue`） |
 | `MultipleAudienceNotSupported` | Scope 项引用了多个不同的 audience |
+| `UnsafeSDKDebugConfiguration` | `DEBUG` 包含 `dara`、`tea` 或 `credential`，会启用可能泄漏凭据的上游日志；须在进程启动前移除这些标志 |
 
 ### 运行时错误
 
@@ -190,6 +197,10 @@ EIAM API 返回 HTTP 错误时，按以下方式分类：
 | 500+ | ServerError |
 | 400–499 | ClientError |
 | 其他（`0` 表示无 HTTP 响应的传输失败，如连接超时、DNS 解析失败） | HttpError |
+
+错误保留类别、经过长度和格式校验的服务端错误码，以及可用时的结构化 `RequestId()`。上游错误消息、响应正文和原始 cause 可能含凭据，因此不向调用方透出。取消和超时仍可通过 `errors.Is(err, context.Canceled)` 或 `context.DeadlineExceeded` 判断。
+
+带 Context 的调用在取消后停止等待，包括等待阿里云凭据查询时。上游凭据源若不支持 Context，底层查询仍可能继续到其自身超时；所有插件实例合计最多保留 32 个未结束的查询，等待空位也遵守调用方的 Context。Token 缓存与轮转仍由 Core 负责。
 
 ## 开发验证
 

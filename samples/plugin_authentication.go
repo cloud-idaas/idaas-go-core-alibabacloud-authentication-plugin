@@ -50,12 +50,13 @@ func main() {
 		log.Fatalf("Failed to load configuration: %v", err)
 	}
 
-	f := factory.GetInstance()
-	if err = f.Initialize(cfg); err != nil {
+	if err = factory.InitWithConfig(cfg); err != nil {
 		log.Fatalf("Failed to initialize factory: %v", err)
 	}
 
-	provider, err := f.CreateCredentialProvider()
+	defer factory.Reset()
+
+	provider, err := factory.GetIDaaSCredentialProvider()
 	if err != nil {
 		log.Fatalf("Failed to create credential provider: %v", err)
 	}

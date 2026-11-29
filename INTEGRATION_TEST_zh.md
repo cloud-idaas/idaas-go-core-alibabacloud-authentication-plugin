@@ -58,6 +58,12 @@ vim config/integration-config.json
 | pluginName | ✓ | 必须为 `alibabacloudPluginCredentialProvider`，填错会导致 Core SDK 解析不到本插件 |
 | httpConfiguration.connectTimeout / readTimeout | ✗ | 可选，单位毫秒；有效范围 2000–60000，`0` 使用默认值 |
 
+杭州预发联验显式配置 `openApiEndpoint=eiam-pre.cn-hangzhou.aliyuncs.com`，
+并使用能够访问该服务的网络；保持 HTTPS 证书校验和 443 端口。
+`OpenApiEndpointNotFound` 属于本地端点校验，应与服务端 `InvalidVersion` 等
+错误分开定位。与官方 SDK 对照时，自定义 HTTP 适配层须完整保留 API 版本、
+操作名、签名及 Content-Type 等原始请求头值。
+
 ## 运行集成测试
 
 ### 方式 1：使用运行脚本（推荐）
@@ -75,8 +81,10 @@ vim config/integration-config.json
 ### 方式 2：直接运行 go test
 
 ```bash
-go test -v -tags=integration -run TestIntegration
+go test -count=1 -v -tags=integration -run TestIntegration
 ```
+
+脚本按“命令行参数 → `IDAAS_CONFIG_FILE` → 默认路径”的顺序选择配置，并将路径传给测试进程。直接运行 `go test` 时，也可用 `IDAAS_CONFIG_FILE=/path/to/config.json` 指定配置。显式指定的配置无法加载时，测试失败；仅未指定路径且默认文件不可用时跳过。脚本禁用测试缓存，避免将旧结果当作本次验收。
 
 ## 测试用例
 

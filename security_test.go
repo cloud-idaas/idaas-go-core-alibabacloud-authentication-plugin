@@ -1,0 +1,225 @@
+// Copyright 2026 Alibaba Cloud
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package alibabacloud
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	openapi "github.com/alibabacloud-go/darabonba-openapi/v2/client"
+	"github.com/alibabacloud-go/tea/dara"
+	"github.com/aliyun/credentials-go/credentials"
+	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
+	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+type errorResponseWire struct {
+	parityWire
+	status int
+	body   string
+}
+
+func (w *errorResponseWire) ExecuteContext(ctx context.Context, r *domain.HttpRequest) (*domain.HttpResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return &domain.HttpResponse{StatusCode: w.status, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(w.body)}, nil
+}
+func TestOfficialSDKErrorsRedactCredentialsAndKeepRequestID(t *testing.T) {
+	for _, status := range []int{403, 503} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			marker := "synthetic-review-sensitive-token"
+			body, _ := json.Marshal(map[string]interface{}{"Code": "InvalidParameter", "Message": "access_token=" + marker, "RequestId": "review-request-id", "DiagnosticToken": marker})
+			wire := &errorResponseWire{status: status, body: string(body)}
+			p := newCredentialProvider(func() (credentials.Credential, error) {
+				return credentials.NewCredential(&credentials.Config{Type: dara.String("access_key"), AccessKeyId: dara.String("synthetic-id"), AccessKeySecret: dara.String("synthetic-secret")})
+			}, func(cfg *openapi.Config) (eiamTokenClient, error) {
+				cfg.HttpClient.(*coreHTTPBridge).client = wire
+				return defaultClientFactory(cfg)
+			}, time.Now)
+			_, err := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+			if err == nil {
+				t.Fatal("expected upstream failure")
+			}
+			for _, format := range []string{"%v", "%+v", "%#v"} {
+				if strings.Contains(fmt.Sprintf(format, err), marker) {
+					t.Errorf("credential marker disclosed via format %s", format)
+				}
+			}
+			if e, ok := err.(interface{ RequestId() string }); !ok || e.RequestId() != "review-request-id" {
+				t.Error("structured request ID lost")
+			}
+			for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
+				if strings.Contains(cause.Error(), marker) {
+					t.Error("cause retains credential marker")
+					break
+				}
+			}
+		})
+	}
+}
+func TestCredentialFactoryErrorRedactsCredentials(t *testing.T) {
+	marker := "synthetic-review-sensitive-secret"
+	p := newCredentialProvider(func() (credentials.Credential, error) { return nil, errors.New("secret=" + marker) }, defaultClientFactory, time.Now)
+	_, err := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+	if err == nil {
+		t.Fatal("expected credential source failure")
+	}
+	if strings.Contains(err.Error(), marker) {
+		t.Fatal("credential factory error exposes credential marker")
+	}
+}
+
+type blockingCloudCredential struct {
+	fakeCloudCredential
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *blockingCloudCredential) GetCredential() (*credentials.CredentialModel, error) {
+	close(c.entered)
+	<-c.release
+	return nil, errors.New("synthetic source unavailable")
+}
+func TestCancellationDuringCloudCredentialResolution(t *testing.T) {
+	c := &blockingCloudCredential{entered: make(chan struct{}), release: make(chan struct{})}
+	defer close(c.release)
+	p := newCredentialProvider(func() (credentials.Credential, error) { return c, nil }, defaultClientFactory, time.Now)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := p.GetIDaaSCredentialWithConfig(ctx, "a|read", parityConfig()); done <- err }()
+	select {
+	case <-c.entered:
+	case <-time.After(time.Second):
+		t.Fatal("credential source not invoked")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Error("caller cancellation identity lost")
+		}
+	case <-time.After(100 * time.Millisecond):
+		t.Error("canceled invocation remains blocked in credential resolution")
+	}
+}
+
+func isolateCredentialURI(t *testing.T, url string) {
+	t.Helper()
+	for _, item := range os.Environ() {
+		key := strings.SplitN(item, "=", 2)[0]
+		if strings.HasPrefix(key, "ALIBABA_CLOUD_") {
+			t.Setenv(key, "")
+		}
+	}
+	t.Setenv("ALIBABA_CLOUD_CLI_PROFILE_DISABLED", "true")
+	t.Setenv("ALIBABA_CLOUD_ECS_METADATA_DISABLED", "true")
+	t.Setenv("ALIBABA_CLOUD_CREDENTIALS_FILE", filepath.Join(t.TempDir(), "missing-profile"))
+	t.Setenv("ALIBABA_CLOUD_CREDENTIALS_URI", url)
+}
+
+func TestDefaultCredentialChainRedactsMalformedResponse(t *testing.T) {
+	const secret = "synthetic-native-secret"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Missing Expiration makes the real credential provider include the
+		// response body in its error. That body must not escape this plugin.
+		fmt.Fprintf(w, `{"AccessKeyId":"synthetic-id","AccessKeySecret":%q,"SecurityToken":"synthetic-sts"}`, secret)
+	}))
+	defer server.Close()
+	isolateCredentialURI(t, server.URL)
+	_, err := NewCredentialProvider().GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+	if err == nil {
+		t.Fatal("expected malformed credential response error")
+	}
+	for _, format := range []string{"%v", "%+v", "%#v"} {
+		if strings.Contains(fmt.Sprintf(format, err), secret) {
+			t.Fatal("default credential chain error exposes secret")
+		}
+	}
+	if errors.Unwrap(err) != nil {
+		t.Fatal("default chain retains unsafe raw cause")
+	}
+}
+
+func TestDefaultCredentialChainHonorsCancellation(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(entered)
+		<-release
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+	defer close(release)
+	isolateCredentialURI(t, server.URL)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := NewCredentialProvider().GetIDaaSCredentialWithConfig(ctx, "a|read", parityConfig())
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("local credential source was not called")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("native credential chain lost cancellation identity")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("native credential chain blocks canceled caller")
+	}
+}
+
+func TestDefaultCredentialChainFailureClassification(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"missing expiration", 200, `{"AccessKeyId":"synthetic-id","AccessKeySecret":"synthetic-secret","SecurityToken":"synthetic-sts"}`},
+		{"invalid JSON", 200, `{`},
+		{"source unavailable", 503, "synthetic-secret"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(test.status)
+				fmt.Fprint(w, test.body)
+			}))
+			defer server.Close()
+			isolateCredentialURI(t, server.URL)
+			_, err := NewCredentialProvider().GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+			var credentialErr *sdkerrors.CredentialError
+			if !errors.As(err, &credentialErr) || credentialErr.ErrorCode() != "AlibabaCloudCredentialError" {
+				t.Fatalf("default credential source failure has type %T, want CredentialError", err)
+			}
+			if errors.Unwrap(err) != nil || strings.Contains(err.Error(), "synthetic-secret") {
+				t.Fatal("credential classification exposes unsafe upstream error material")
+			}
+		})
+	}
+}

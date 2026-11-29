@@ -24,7 +24,11 @@ import (
 	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
 )
 
-var eiamEndpointPattern = regexp.MustCompile("^eiam(?:-vpc)?\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\\.aliyuncs\\.com$")
+var eiamEndpointPattern = regexp.MustCompile(`^eiam(?:-vpc)?\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.aliyuncs\.com$`)
+
+// Keep the verified Hangzhou preproduction destination exact; do not accept
+// arbitrary preproduction-looking hosts or change the default production route.
+const hangzhouPreproductionEndpoint = "eiam-pre.cn-hangzhou.aliyuncs.com"
 
 func parseAndValidateEndpoint(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
@@ -42,24 +46,25 @@ func parseAndValidateEndpoint(raw string) (string, error) {
 	}
 	u, err := url.Parse(endpointURL)
 	if err != nil {
-		return "", invalidEndpointError("invalid EIAM OpenAPI endpoint", err)
+		// Parse errors contain the rejected URL, which may include credentials.
+		return "", invalidEndpointError("invalid EIAM OpenAPI endpoint")
 	}
 	if !strings.EqualFold(u.Scheme, "https") {
-		return "", invalidEndpointError("EIAM OpenAPI endpoint must use HTTPS", nil)
+		return "", invalidEndpointError("EIAM OpenAPI endpoint must use HTTPS")
 	}
 	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-		return "", invalidEndpointError("EIAM OpenAPI endpoint must contain only a host", nil)
+		return "", invalidEndpointError("EIAM OpenAPI endpoint must contain only a host")
 	}
 
 	hostname := strings.ToLower(u.Hostname())
 	if hostname == "" || hostname == "localhost" || net.ParseIP(hostname) != nil {
-		return "", invalidEndpointError("EIAM OpenAPI endpoint host is not allowed", nil)
+		return "", invalidEndpointError("EIAM OpenAPI endpoint host is not allowed")
 	}
 	if port := u.Port(); port != "" && port != "443" {
-		return "", invalidEndpointError("EIAM OpenAPI endpoint only supports port 443", nil)
+		return "", invalidEndpointError("EIAM OpenAPI endpoint only supports port 443")
 	}
-	if !eiamEndpointPattern.MatchString(hostname) {
-		return "", invalidEndpointError("EIAM OpenAPI endpoint is not an official Alibaba Cloud endpoint", nil)
+	if !eiamEndpointPattern.MatchString(hostname) && hostname != hangzhouPreproductionEndpoint {
+		return "", invalidEndpointError("EIAM OpenAPI endpoint is not an official Alibaba Cloud endpoint")
 	}
 
 	if u.Port() == "443" {
@@ -68,6 +73,6 @@ func parseAndValidateEndpoint(raw string) (string, error) {
 	return hostname, nil
 }
 
-func invalidEndpointError(message string, cause error) error {
-	return sdkerrors.NewConfigError(constants.OpenApiEndpointNotFound, message, cause)
+func invalidEndpointError(message string) error {
+	return sdkerrors.NewConfigError(constants.OpenApiEndpointNotFound, message, nil)
 }

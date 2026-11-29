@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Include the published Core `v0.1.0-beta.2` checksums for standalone builds.
+- Redact upstream error messages and causes while retaining classified errors and structured request IDs.
+- Omit rejected endpoint URLs from configuration error causes to avoid exposing URL credentials.
+- Reject upstream `DEBUG` flags `dara`, `tea` and `credential` when visible during plugin initialization or invocation. Keep these flags disabled throughout process startup; the current upstream runtime cannot reliably disable a previously enabled logger.
+- Classify default cloud credential lookup failures as `CredentialError` / `AlibabaCloudCredentialError`, separately from EIAM service and transport failures; retain cancellation identity and error redaction.
+- Honor caller cancellation during cloud credential resolution and bound unfinished lookups across plugin instances.
+- Pass the selected integration configuration to the test process, fail on invalid explicit configuration and disable cached integration results.
+
+- Preserve headers populated with lowercase names by the official SDK when bridging to Core HTTP. Retain API version/action, signing and content-type values rather than silently replacing them with empty strings.
+
+- Accept the exact Hangzhou EIAM preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com` when explicitly configured. Preserve HTTPS, port 443 and host-only validation, and rejection of lookalike or unverified preproduction hosts.
+
+### Dependency upgrade
+
+- Upgrade the Core SDK dependency to the published `v0.1.0-beta.2`, including its module checksums. Verify releases without a local workspace or replacement modules.
+
+### Changed
+
+- Use the exact repository name `idaas-go-core-alibabacloud-authentication-plugin` for the plugin User-Agent component, retaining its own version and the official Alibaba Cloud SDK segment.
+- **Breaking Beta API change:** all three credential methods return `*credential.IDaaSTokenResponse`. Implement Core's ordinary, context and configuration-snapshot plugin interfaces with compile-time checks. This plugin must be built with the matching Core contract; old/new contracts cannot be mixed. Requires the published Core `v0.1.0-beta.2` or a compatible later version.
+- Preserve optional absolute expiry through the standard response, with Core validation, independent snapshots and conservative request-time accounting.
+
 ## [v0.1.0-beta.1] - 2026-10-26
 
 Incremental changes on top of 0.1.0-alpha.1.

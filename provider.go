@@ -15,7 +15,9 @@
 package alibabacloud
 
 import (
+	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -28,6 +30,8 @@ import (
 	"github.com/cloud-idaas/idaas-go-core-sdk/credential"
 	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
 	"github.com/cloud-idaas/idaas-go-core-sdk/factory"
+	sdkhttp "github.com/cloud-idaas/idaas-go-core-sdk/http"
+	coreprovider "github.com/cloud-idaas/idaas-go-core-sdk/provider"
 )
 
 type eiamTokenClient interface {
@@ -45,6 +49,18 @@ const (
 	maxHTTPTimeoutMillis = 60000
 )
 
+// Upstream SDKs capture DEBUG during package initialization, before our transport runs.
+var unsafeSDKDebug = hasUnsafeSDKDebug(os.Getenv("DEBUG"))
+
+func hasUnsafeSDKDebug(value string) bool {
+	for _, flag := range strings.Split(value, ",") {
+		if flag == "dara" || flag == "tea" || flag == "credential" {
+			return true
+		}
+	}
+	return false
+}
+
 // CredentialProvider obtains IDaaS machine credentials through Alibaba Cloud
 // EIAM. Token caching and refresh coordination are handled by the Core SDK.
 type CredentialProvider struct {
@@ -52,6 +68,12 @@ type CredentialProvider struct {
 	newClient     clientFactory
 	now           func() time.Time
 }
+
+var (
+	_ coreprovider.PluginCredentialProvider            = (*CredentialProvider)(nil)
+	_ coreprovider.PluginCredentialProviderWithContext = (*CredentialProvider)(nil)
+	_ coreprovider.PluginCredentialProviderWithConfig  = (*CredentialProvider)(nil)
+)
 
 // AlibabaCloudPlugin is retained as a compatibility alias.
 type AlibabaCloudPlugin = CredentialProvider
@@ -96,8 +118,26 @@ func (p *CredentialProvider) GetName() string {
 // Scope must contain one or more "audience|scopeValue" items sharing the same
 // audience. The method never logs credential material; the Core SDK owns token
 // caching and refresh behavior.
-func (p *CredentialProvider) GetIDaaSCredential(scope string) (credential.IDaaSCredential, error) {
-	cfg := factory.GetInstance().GetConfig()
+func (p *CredentialProvider) GetIDaaSCredential(scope string) (*credential.IDaaSTokenResponse, error) {
+	return p.GetIDaaSCredentialWithContext(context.Background(), scope)
+}
+
+// GetIDaaSCredentialWithContext obtains a standard response and honors ctx.
+// Cancellation stops waiting for cloud credentials; an upstream lookup without
+// context support may continue until its own timeout, under a concurrency limit.
+func (p *CredentialProvider) GetIDaaSCredentialWithContext(ctx context.Context, scope string) (*credential.IDaaSTokenResponse, error) {
+	return p.GetIDaaSCredentialWithConfig(ctx, scope, factory.GetInstance().GetConfig()) //nolint:staticcheck // Core exposes the complete legacy-call configuration snapshot only through the instance API.
+}
+
+// GetIDaaSCredentialWithConfig uses only this invocation's configuration snapshot.
+func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, scope string, cfg *config.IDaaSClientConfig) (*credential.IDaaSTokenResponse, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg = cfg.Clone()
 	if cfg == nil {
 		return nil, sdkerrors.NewConfigError(
 			constants.IDaaSCredentialProviderFactoryNotInit,
@@ -123,6 +163,9 @@ func (p *CredentialProvider) GetIDaaSCredential(scope string) (credential.IDaaSC
 	if err := validateHTTPTimeouts(cfg.HttpConfiguration); err != nil {
 		return nil, err
 	}
+	if unsafeSDKDebug || hasUnsafeSDKDebug(os.Getenv("DEBUG")) {
+		return nil, sdkerrors.NewConfigError(errCodeUnsafeSDKDebug, "disable Alibaba Cloud SDK DEBUG flags (dara, tea, credential) before starting the process to protect credentials", nil)
+	}
 
 	newCredential := p.newCredential
 	if newCredential == nil {
@@ -137,17 +180,37 @@ func (p *CredentialProvider) GetIDaaSCredential(scope string) (credential.IDaaSC
 		now = time.Now
 	}
 
+	requestedAt := now()
 	cloudCredential, err := newCredential()
 	if err != nil {
-		return nil, sdkerrors.NewCredentialError(
-			errCodeAlibabaCloudCredential,
-			"failed to obtain an Alibaba Cloud credential",
-			err,
-		)
+		return nil, newCloudCredentialError(err)
 	}
 
+	ua, err := sdkhttp.BuildUserAgentWithConfiguration(cfg.HttpConfiguration)
+	if err != nil {
+		return nil, err
+	}
+	ua += " idaas-go-core-alibabacloud-authentication-plugin/" + resolvePluginVersion()
+	if extra := os.Getenv("ALIBABA_CLOUD_USER_AGENT"); extra != "" {
+		if err := config.ValidateUserAgentConfiguration(&config.HttpConfiguration{UserAgentApplicationName: extra}); err != nil {
+			return nil, err
+		}
+		ua += " " + extra
+	}
+	if err := config.ValidateUserAgentValue(ua); err != nil {
+		return nil, err
+	}
+	hc := config.DefaultHttpConfiguration()
+	if cfg.HttpConfiguration != nil {
+		hc = cfg.HttpConfiguration
+		hc.ApplyDefaults()
+	}
+	transport := sdkhttp.NewDefaultHttpClientWithOptions(hc.ConnectTimeout, hc.ReadTimeout, hc.UnsafeIgnoreSSLCert)
+	defer transport.CloseIdleConnections()
 	clientConfig := &openapi.Config{
-		Credential: cloudCredential,
+		UserAgent:  dara.String(ua),
+		HttpClient: &coreHTTPBridge{ctx: ctx, client: transport},
+		Credential: &contextCloudCredential{Credential: cloudCredential, ctx: ctx},
 		Endpoint:   dara.String(endpoint),
 		Protocol:   dara.String("HTTPS"),
 	}
@@ -165,7 +228,7 @@ func (p *CredentialProvider) GetIDaaSCredential(scope string) (credential.IDaaSC
 
 	client, err := newClient(clientConfig)
 	if err != nil {
-		return nil, sdkerrors.NewClientError(errCodeEIAMClient, "failed to create the EIAM client", err)
+		return nil, sdkerrors.NewClientError(errCodeEIAMClient, "failed to create the EIAM client", safeErrorCause(err))
 	}
 
 	request := &eiam.GenerateOauthTokenRequest{
@@ -174,12 +237,16 @@ func (p *CredentialProvider) GetIDaaSCredential(scope string) (credential.IDaaSC
 		Audience:      dara.String(parsedScope.audience),
 		ScopeValues:   dara.StringSlice(parsedScope.scopeValues),
 	}
-	requestedAt := now()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	response, err := client.GenerateOauthTokenWithOptions(request, runtime)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, translateSDKError(err)
 	}
-
 	return mapTokenResponse(response, requestedAt, now())
 }
 

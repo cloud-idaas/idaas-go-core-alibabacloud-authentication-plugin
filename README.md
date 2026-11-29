@@ -54,7 +54,7 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 
 | Module | Minimum version |
 |---|---|
-| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.1 |
+| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.2 |
 | [`alibabacloud-go/eiam-20211201/v2`](https://github.com/alibabacloud-go/eiam-20211201) | v2.15.9 |
 | [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.5 |
 
@@ -98,7 +98,7 @@ Create `~/.cloud_idaas/client-config.json`:
 | idaasInstanceId | Yes | IDaaS EIAM instance ID |
 | clientId | Yes | IDaaS application ID |
 | scope | Yes | One or more `audience\|scopeValue` pairs (max 4096 chars, 100 values, single audience) |
-| openApiEndpoint | Yes | Official EIAM endpoint (`eiam.<region>.aliyuncs.com` or `eiam-vpc.<region>.aliyuncs.com`). A bare host is accepted and normalized to `https://` at runtime; an explicit scheme must be `https` |
+| openApiEndpoint | Yes | Official EIAM endpoint (`eiam.<region>.aliyuncs.com` or `eiam-vpc.<region>.aliyuncs.com`), plus the explicitly configured Hangzhou preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com`. A bare host is accepted and normalized to `https://` at runtime; an explicit scheme must be `https` |
 | identityType | Yes | Must be `CLIENT` |
 | authnMethod | Yes | Must be `PLUGIN` (the Go Core SDK enum value, case-insensitive) |
 | pluginName | Yes | Must be `alibabacloudPluginCredentialProvider` |
@@ -117,6 +117,14 @@ Create `~/.cloud_idaas/client-config.json`:
 
 Timeouts are in milliseconds. `0` inherits the default; out-of-range values are
 rejected at startup.
+
+## Core alignment compatibility
+
+This iteration requires the published Core SDK `v0.1.0-beta.2` or a compatible later version. `GetIDaaSCredential`, `GetIDaaSCredentialWithContext` and `GetIDaaSCredentialWithConfig` return `(*credential.IDaaSTokenResponse, error)` and implement Core’s ordinary, context and configuration-snapshot plugin interfaces. This is a breaking Beta API change: upgrade Core and this plugin together; old and new contracts cannot be mixed. A local workspace is not required.
+
+`ExpiresAt == nil` means absent; Core derives the deadline from invocation start plus `ExpiresIn`. An explicit zero, negative or expired timestamp is invalid. Custom wrappers must return their embedded standard response explicitly. Core's generic credential-provider interfaces remain unchanged.
+
+The response preserves `expires_in`, `issued_token_type` and the conservative `expires_at` deadline. Missing/non-Bearer `token_type`, nonpositive TTL and expired results are rejected. The official SDK wire path uses Core's request-local connection/write/read budgets and emits Core/plugin versions, runtime/OS/architecture, configured hostname/application metadata and the caller's `ALIBABA_CLOUD_USER_AGENT`. Invalid header metadata is rejected before transmission. All invocations use independent configuration snapshots.
 
 ## Usage
 
@@ -183,6 +191,7 @@ go run ./samples/plugin_authentication.go \
 | `ReadTimeoutNotValid` | `readTimeout` is outside 2000–60000 ms |
 | `InvalidScope` | Scope is empty, exceeds 4096 chars, has more than 100 values, or is malformed (not `audience\|scopeValue`) |
 | `MultipleAudienceNotSupported` | Scope items reference more than one audience |
+| `UnsafeSDKDebugConfiguration` | `DEBUG` contains `dara`, `tea` or `credential`, which enable unsafe upstream logging; remove these flags before starting the process |
 
 ### Runtime errors
 
@@ -200,6 +209,10 @@ When the EIAM API returns an HTTP error, it is classified as follows:
 | 500+ | ServerError |
 | 400–499 | ClientError |
 | Other (`0` = transport failure without an HTTP response, e.g. connect timeout or DNS error) | HttpError |
+
+Errors retain their category, bounded service error code and structured `RequestId()` when available. Upstream messages, response bodies and raw causes are not exposed because they can contain credentials. Context cancellation remains identifiable with `errors.Is(err, context.Canceled)` or `context.DeadlineExceeded`.
+
+Context-aware calls stop waiting when canceled, including during Alibaba Cloud credential lookup. Credential sources without context support may finish later under their own timeouts; unfinished lookups are limited to 32 across plugin instances, and waiting for capacity also honors the caller’s context. Core continues to own token caching and refresh.
 
 ## Development
 

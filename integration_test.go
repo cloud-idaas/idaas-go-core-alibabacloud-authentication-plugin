@@ -30,6 +30,7 @@ func loadConfig(t *testing.T) *config.IDaaSClientConfig {
 	t.Helper()
 
 	configPath := os.Getenv("IDAAS_CONFIG_FILE")
+	explicitConfig := configPath != ""
 	if configPath == "" {
 		configPath = "config/integration-config.json"
 	}
@@ -37,6 +38,9 @@ func loadConfig(t *testing.T) *config.IDaaSClientConfig {
 	// 使用 SDK 的 ConfigReader 加载配置，会触发 UnmarshalJSON 的大小写归一化
 	cfg, err := config.NewConfigReader().LoadFromFile(configPath)
 	if err != nil {
+		if explicitConfig {
+			t.Fatal("指定的集成测试配置加载失败，请检查配置路径和内容")
+		}
 		t.Skipf("配置文件加载失败: %s，跳过集成测试。设置 IDAAS_CONFIG_FILE 环境变量指定路径", err)
 	}
 

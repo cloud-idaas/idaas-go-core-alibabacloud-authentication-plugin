@@ -22,3 +22,21 @@ coordinate remediation, and disclose it after a fix is available.
 Never commit or log Alibaba Cloud access keys, secret keys, STS credentials,
 or IDaaS access tokens. Revoke and rotate any credential that may have been
 exposed.
+
+The plugin refuses the `DEBUG` flags `dara`, `tea` and `credential` because
+upstream loggers can print signed request headers or credential-source data
+before our HTTP transport runs. Remove these flags before process startup;
+clearing them afterward cannot disable upstream cached loggers.
+The guard cannot detect a logger enabled before another dependency clears
+`DEBUG` during package initialization. Keep these flags disabled throughout
+startup, including in initialization functions.
+Public errors omit upstream messages, bodies and raw causes, retaining only
+classified errors and bounded diagnostic codes/request IDs.
+
+## Trusted endpoints
+
+The plugin accepts HTTPS EIAM public/VPC regional hosts and the explicitly
+configured Hangzhou preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com`.
+Other preproduction-looking hosts remain rejected. Port 443 and host-only
+validation also apply to preproduction; userinfo, paths, queries and fragments
+are rejected before cloud credentials are constructed.

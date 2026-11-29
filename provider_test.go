@@ -78,7 +78,7 @@ func TestCredentialProvider_GetIDaaSCredential_WhenSuccessful(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetIDaaSCredential() returned error: %v", err)
 	}
-	if got.GetAccessToken() != "token" || got.GetExpiresIn() != 3599 {
+	if got.GetAccessToken() != "token" || got.GetExpiresIn() != 3600 {
 		t.Fatalf("credential = %#v", got)
 	}
 	if capturedConfig == nil || dara.StringValue(capturedConfig.Endpoint) != "eiam.cn-hangzhou.aliyuncs.com" {
@@ -109,7 +109,7 @@ func TestCredentialProvider_GetIDaaSCredential_WhenSuccessful(t *testing.T) {
 
 func TestCredentialProvider_GetIDaaSCredential_AccountsForRequestDuration(t *testing.T) {
 	client := &fakeTokenClient{
-		response: tokenResponse(dara.String("token"), dara.Int64(10), nil),
+		response: tokenResponse(dara.String("token"), dara.Int64(10), dara.String("Bearer")),
 	}
 	requestedAt := time.Unix(1_700_000_000, 0)
 	clockCalls := 0
@@ -130,8 +130,8 @@ func TestCredentialProvider_GetIDaaSCredential_AccountsForRequestDuration(t *tes
 	if err != nil {
 		t.Fatalf("GetIDaaSCredential() returned error: %v", err)
 	}
-	if got.GetExpiresIn() != 6 || clockCalls != 2 {
-		t.Fatalf("expiresIn = %d, clock calls = %d; want 6, 2", got.GetExpiresIn(), clockCalls)
+	if got.GetExpiresIn() != 10 || clockCalls != 2 {
+		t.Fatalf("expiresIn = %d, clock calls = %d; want 10, 2", got.GetExpiresIn(), clockCalls)
 	}
 }
 
@@ -153,8 +153,8 @@ func TestCredentialProvider_GetIDaaSCredential_WhenCredentialCreationFails(t *te
 	if !stderrors.As(err, &credentialErr) {
 		t.Fatalf("error = %T, want *errors.CredentialError", err)
 	}
-	if !stderrors.Is(err, wantErr) {
-		t.Fatalf("error does not wrap credential cause: %v", err)
+	if stderrors.Unwrap(err) != nil {
+		t.Fatal("credential error retains an unsafe upstream cause")
 	}
 }
 
@@ -173,8 +173,8 @@ func TestCredentialProvider_GetIDaaSCredential_WhenClientCreationFails(t *testin
 	if !stderrors.As(err, &clientErr) {
 		t.Fatalf("error = %T, want *errors.ClientError", err)
 	}
-	if !stderrors.Is(err, wantErr) {
-		t.Fatalf("error does not wrap client cause: %v", err)
+	if stderrors.Unwrap(err) != nil {
+		t.Fatal("client error retains an unsafe upstream cause")
 	}
 }
 
@@ -221,16 +221,17 @@ func TestValidateHTTPTimeouts(t *testing.T) {
 
 func initializeFactory(t *testing.T) {
 	t.Helper()
-	err := factory.GetInstance().Initialize(&config.IDaaSClientConfig{
-		ClientId:        "application",
-		InstanceId:      "idaas-instance",
-		IssuerEndpoint:  "https://example.com/oauth2",
-		TokenEndpoint:   "https://example.com/oauth2/token",
-		OpenApiEndpoint: "eiam.cn-hangzhou.aliyuncs.com",
-		Scope:           "api.example.com|read",
+	err := factory.InitWithConfig(&config.IDaaSClientConfig{
+		ClientId:                    "application",
+		InstanceId:                  "idaas-instance",
+		IssuerEndpoint:              "https://example.com/oauth2",
+		DeviceAuthorizationEndpoint: "https://example.com/device",
+		TokenEndpoint:               "https://example.com/oauth2/token",
+		OpenApiEndpoint:             "eiam.cn-hangzhou.aliyuncs.com",
+		Scope:                       "api.example.com|read",
 		AuthnConfiguration: &config.IdentityAuthenticationConfiguration{
-			IdentityType: enums.AuthenticationIdentityClient,
-			AuthnMethod:  enums.TokenAuthnMethodPlugin,
+			IdentityType: enums.AuthenticationIdentityHuman,
+			AuthnMethod:  "",
 			PluginName:   PluginName,
 		},
 		HttpConfiguration: &config.HttpConfiguration{
