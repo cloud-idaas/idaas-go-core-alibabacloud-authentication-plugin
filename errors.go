@@ -25,11 +25,13 @@ import (
 )
 
 const (
-	errCodeAlibabaCloudCredential = "AlibabaCloudCredentialError"
-	errCodeEIAMClient             = "EIAMClientError"
-	errCodeGenerateOAuthToken     = "GenerateOAuthTokenError"
-	errCodeInvalidTokenResponse   = "InvalidTokenResponse"
-	errCodeUnsafeSDKDebug         = "UnsafeSDKDebugConfiguration"
+	errCodeAlibabaCloudCredential  = "AlibabaCloudCredentialError"
+	errCodeEIAMClient              = "EIAMClientError"
+	errCodeGenerateOAuthToken      = "GenerateOAuthTokenError"
+	errCodeInvalidTokenResponse    = "InvalidTokenResponse"
+	errCodeUnsafeSDKDebug          = "UnsafeSDKDebugConfiguration"
+	errCodeTLSVerificationRequired = "AlibabaCloudTlsVerificationRequired"
+	errCodeApplicationID           = "ApplicationIdResolutionError"
 )
 
 func translateSDKError(err error) error {

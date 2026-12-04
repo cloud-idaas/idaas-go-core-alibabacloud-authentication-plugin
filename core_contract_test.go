@@ -15,6 +15,8 @@
 package alibabacloud
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -27,6 +29,8 @@ import (
 	"github.com/cloud-idaas/idaas-go-core-sdk/factory"
 	"github.com/cloud-idaas/idaas-go-core-sdk/plugin"
 )
+
+var _ func() *CredentialProvider = NewCredentialProvider
 
 func TestCoreFactoryAndOfficialPluginShareStandardResponseContract(t *testing.T) {
 	factory.Reset()
@@ -48,11 +52,14 @@ func TestCoreFactoryAndOfficialPluginShareStandardResponseContract(t *testing.T)
 		}
 	})
 	client := &fakeTokenClient{response: tokenResponse(dara.String("synthetic-contract-token"), dara.Int64(3600), dara.String("bearer"))}
-	source := newCredentialProvider(
-		func() (credentials.Credential, error) { return fakeCloudCredential{}, nil },
-		func(*openapi.Config) (eiamTokenClient, error) { return client, nil },
-		time.Now,
-	)
+	source := NewCredentialProviderWithApplicationIDResolver(func(_ context.Context, instanceID, clientID string) (string, error) {
+		if instanceID != "contract-instance" || clientID != "contract-client" {
+			return "", errors.New("unexpected configuration snapshot")
+		}
+		return "contract-application", nil
+	})
+	source.newCredential = func() (credentials.Credential, error) { return fakeCloudCredential{}, nil }
+	source.newClient = func(*openapi.Config) (eiamTokenClient, error) { return client, nil }
 	if err := registry.Register(source); err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +86,10 @@ func TestCoreFactoryAndOfficialPluginShareStandardResponseContract(t *testing.T)
 	if !ok || response.TokenType != "Bearer" || response.AccessToken != "synthetic-contract-token" || response.ExpiresAt == nil || response.GetExpiresAt() <= time.Now().Unix() {
 		t.Fatal("Core did not validate and cache the official plugin response")
 	}
-	if client.request == nil || dara.StringValue(client.request.ApplicationId) != cfg.ClientId || dara.StringValue(client.request.InstanceId) != cfg.InstanceId {
-		t.Fatal("plugin did not use the initialization configuration snapshot")
+	if client.request == nil || dara.StringValue(client.request.ApplicationId) != "contract-application" || dara.StringValue(client.request.InstanceId) != cfg.InstanceId {
+		t.Fatal("plugin did not send the mapped application ID and the configured instance ID")
+	}
+	if factory.GetClientId() != "contract-client" || cfg.ClientId != "contract-client" {
+		t.Fatal("application mapping changed the OAuth client ID")
 	}
 }

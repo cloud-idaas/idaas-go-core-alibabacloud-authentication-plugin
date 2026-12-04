@@ -18,10 +18,15 @@
 package alibabacloud
 
 import (
+	"context"
+	"errors"
 	"os"
 	"testing"
 
+	"github.com/alibabacloud-go/tea/dara"
+	"github.com/aliyun/credentials-go/credentials"
 	"github.com/cloud-idaas/idaas-go-core-sdk/config"
+	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
 	"github.com/cloud-idaas/idaas-go-core-sdk/factory"
 )
 
@@ -41,7 +46,7 @@ func loadConfig(t *testing.T) *config.IDaaSClientConfig {
 		if explicitConfig {
 			t.Fatal("指定的集成测试配置加载失败，请检查配置路径和内容")
 		}
-		t.Skipf("配置文件加载失败: %s，跳过集成测试。设置 IDAAS_CONFIG_FILE 环境变量指定路径", err)
+		t.Skip("默认集成测试配置加载失败。可设置 IDAAS_CONFIG_FILE 指定路径")
 	}
 
 	return cfg
@@ -66,11 +71,7 @@ func TestIntegration_GetIDaaSCredential_RealAPI(t *testing.T) {
 	// 创建 provider 并调用真实 API
 	provider := NewCredentialProvider()
 
-	t.Logf("正在调用 EIAM API 获取 token...")
-	t.Logf("  InstanceId: %s", cfg.InstanceId)
-	t.Logf("  ClientId: %s", cfg.ClientId)
-	t.Logf("  Scope: %s", cfg.Scope)
-	t.Logf("  Endpoint: %s", cfg.OpenApiEndpoint)
+	t.Log("正在调用 EIAM API 获取令牌")
 
 	cred, err := provider.GetIDaaSCredential(cfg.Scope)
 	if err != nil {
@@ -105,34 +106,25 @@ func TestIntegration_GetIDaaSCredential_RealAPI(t *testing.T) {
 
 // TestIntegration_GetIDaaSCredential_InvalidCredentials 集成测试：使用无效凭证
 func TestIntegration_GetIDaaSCredential_InvalidCredentials(t *testing.T) {
-	// 保存原始环境变量
-	oldAK := os.Getenv("ALIBABA_CLOUD_ACCESS_KEY_ID")
-	oldSK := os.Getenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET")
-
-	// 设置无效凭证
-	os.Setenv("ALIBABA_CLOUD_ACCESS_KEY_ID", "invalid_key")
-	os.Setenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", "invalid_secret")
-	defer func() {
-		os.Setenv("ALIBABA_CLOUD_ACCESS_KEY_ID", oldAK)
-		os.Setenv("ALIBABA_CLOUD_ACCESS_KEY_SECRET", oldSK)
-	}()
-
-	// 加载配置文件
 	cfg := loadConfig(t)
-
-	// 初始化 factory
-	err := factory.GetInstance().Initialize(cfg)
-	if err != nil {
-		t.Fatalf("Initialize() 失败: %v", err)
+	provider := NewCredentialProvider()
+	provider.newCredential = func() (credentials.Credential, error) {
+		return credentials.NewCredential(&credentials.Config{
+			Type:            dara.String("access_key"),
+			AccessKeyId:     dara.String("invalid_key"),
+			AccessKeySecret: dara.String("invalid_secret"),
+		})
 	}
 
-	provider := NewCredentialProvider()
-	_, err = provider.GetIDaaSCredential(cfg.Scope)
-
-	// 使用无效凭证应该返回错误
-	if err == nil {
-		t.Error("使用无效凭证时应该返回错误，但返回了 nil")
-	} else {
-		t.Logf("✅ 正确返回错误: %v", err)
+	_, err := provider.GetIDaaSCredentialWithConfig(context.Background(), cfg.Scope, cfg)
+	var clientErr *sdkerrors.ClientError
+	if !errors.As(err, &clientErr) {
+		t.Fatalf("期望 EIAM 返回无效访问密钥的客户端错误，实际为 %v", err)
+	}
+	switch clientErr.ErrorCode() {
+	case "InvalidAccessKeyId", "InvalidAccessKeyId.NotFound":
+		return
+	default:
+		t.Fatalf("期望 EIAM 返回 InvalidAccessKeyId 或 InvalidAccessKeyId.NotFound，实际为 %v", err)
 	}
 }

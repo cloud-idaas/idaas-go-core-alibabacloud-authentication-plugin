@@ -38,5 +38,6 @@ classified errors and bounded diagnostic codes/request IDs.
 The plugin accepts HTTPS EIAM public/VPC regional hosts and the explicitly
 configured Hangzhou preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com`.
 Other preproduction-looking hosts remain rejected. Port 443 and host-only
-validation also apply to preproduction; userinfo, paths, queries and fragments
-are rejected before cloud credentials are constructed.
+validation also apply to preproduction. The plugin rejects userinfo, paths,
+queries, fragments and attempts to disable TLS certificate verification before
+loading cloud credentials.

@@ -37,18 +37,28 @@ as prereleases. Never move a published tag; fixes use a new version.
 
 ## Verify the published module
 
-Keep `version` set to the published tag and build a fresh consumer outside
-the repository, without a workspace or local replacements:
+Keep `version` set to the published tag. Build a fresh consumer outside the
+repository and check that Go resolves that exact version.
 
 ```sh
-consumer_dir="$(mktemp -d)"
 (
+  set -eu
+  : "${version:?Set version to the published tag}"
+  export GOWORK=off
+  module=github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
+  consumer_dir="$(mktemp -d)"
+  trap 'rm -rf "$consumer_dir"' EXIT
   cd "$consumer_dir"
-  GOWORK=off go mod init example.com/authentication-plugin-consumer
-  GOWORK=off go get "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin@$version"
-  printf 'package main\nimport _ "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin"\nfunc main() {}\n' > main.go
-  GOWORK=off go build -mod=readonly ./...
-  GOWORK=off go mod verify
+  go mod init example.com/authentication-plugin-consumer
+  go get "$module@$version"
+  resolved_version="$(go list -m -mod=readonly -f '{{.Version}}' "$module")"
+  if [ "$resolved_version" != "$version" ]; then
+    printf 'Expected %s, resolved %s\n' "$version" "$resolved_version" >&2
+    exit 1
+  fi
+  printf 'package main\nimport _ "%s"\nfunc main() {}\n' "$module" > main.go
+  go build -mod=readonly ./...
+  go mod verify
 )
 ```
 

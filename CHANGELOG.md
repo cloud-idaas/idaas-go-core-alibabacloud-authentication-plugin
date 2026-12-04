@@ -7,29 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Support an optional application ID resolver for applications with distinct OAuth client and EIAM application IDs.
+
 ### Fixed
 
-- Include the published Core `v0.1.0-beta.2` checksums for standalone builds.
+- Require TLS certificate verification for EIAM token requests. Remove `httpConfiguration.unsafeIgnoreSslCert` or set it to `false` before upgrading.
+- Apply diagnostic field validation to request IDs on invalid token responses.
+- Avoid printing configuration values or paths in the integration runner.
+- Stop release verification on the first failure and verify the resolved module version.
+- Compile integration tests in both Go CI matrix entries without running real API calls.
+- Verify the EIAM authentication error in the invalid-credential integration test independently of factory initialization.
+
+### Changed
+
+- Upgrade the Core SDK dependency to the published `v0.1.0-beta.4`.
+
+## [v0.1.0-beta.2]
+
+### Fixed
+
 - Redact upstream error messages and causes while retaining classified errors and structured request IDs.
 - Omit rejected endpoint URLs from configuration error causes to avoid exposing URL credentials.
 - Reject upstream `DEBUG` flags `dara`, `tea` and `credential` when visible during plugin initialization or invocation. Keep these flags disabled throughout process startup; the current upstream runtime cannot reliably disable a previously enabled logger.
 - Classify default cloud credential lookup failures as `CredentialError` / `AlibabaCloudCredentialError`, separately from EIAM service and transport failures; retain cancellation identity and error redaction.
 - Honor caller cancellation during cloud credential resolution and bound unfinished lookups across plugin instances.
 - Pass the selected integration configuration to the test process, fail on invalid explicit configuration and disable cached integration results.
-
 - Preserve headers populated with lowercase names by the official SDK when bridging to Core HTTP. Retain API version/action, signing and content-type values rather than silently replacing them with empty strings.
-
 - Accept the exact Hangzhou EIAM preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com` when explicitly configured. Preserve HTTPS, port 443 and host-only validation, and rejection of lookalike or unverified preproduction hosts.
 
 ### Dependency upgrade
 
 - Use the official OpenAPI runtime for EIAM token generation, preserving standard token fields and Go 1.18 support without a WebSocket dependency.
-- Upgrade the Core SDK dependency to the published `v0.1.0-beta.2`, including its module checksums. Verify releases without a local workspace or replacement modules.
+- Upgrade the Core SDK dependency to the published `v0.1.0-beta.2`.
 
 ### Changed
 
 - Use the exact repository name `idaas-go-core-alibabacloud-authentication-plugin` for the plugin User-Agent component, retaining its own version and the official Alibaba Cloud SDK segment.
-- **Breaking Beta API change:** all three credential methods return `*credential.IDaaSTokenResponse`. Implement Core's ordinary, context and configuration-snapshot plugin interfaces with compile-time checks. This plugin must be built with the matching Core contract; old/new contracts cannot be mixed. Requires the published Core `v0.1.0-beta.2` or a compatible later version.
+- **Beta migration:** all three credential methods use the standard `*credential.IDaaSTokenResponse` contract introduced in Core `v0.1.0-beta.2`. Consumers of the earlier contract should upgrade Core and the plugin together.
 - Preserve optional absolute expiry through the standard response, with Core validation, independent snapshots and conservative request-time accounting.
 
 ## [v0.1.0-beta.1] - 2026-10-26
@@ -95,4 +111,5 @@ Incremental changes on top of 0.1.0-alpha.1.
 - Remove token material from sample output.
 - Add an actionable private vulnerability-reporting channel and CI scan.
 
+[v0.1.0-beta.2]: https://github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin/tree/v0.1.0-beta.2
 [v0.1.0-beta.1]: https://github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin/releases/tag/v0.1.0-beta.1

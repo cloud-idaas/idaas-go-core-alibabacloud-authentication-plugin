@@ -15,7 +15,9 @@
 package alibabacloud
 
 import (
+	"context"
 	stderrors "errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -54,6 +56,52 @@ func (f *fakeTokenClient) GenerateOauthTokenWithOptions(
 	f.request = request
 	f.runtime = runtime
 	return f.response, f.err
+}
+
+func TestApplicationIDResolverRejectsInvalidMapping(t *testing.T) {
+	resolverErr := stderrors.New("synthetic resolver detail")
+	for _, tt := range []struct {
+		name   string
+		id     string
+		err    error
+		cancel bool
+	}{
+		{name: "blank ID", id: " "},
+		{name: "resolver failure", id: "unused-application", err: resolverErr},
+		{name: "caller canceled", id: "unused-application", cancel: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p := NewCredentialProviderWithApplicationIDResolver(func(context.Context, string, string) (string, error) {
+				if tt.cancel {
+					cancel()
+				}
+				return tt.id, tt.err
+			})
+			p.newCredential = func() (credentials.Credential, error) {
+				t.Fatal("invalid mapping must fail before obtaining Alibaba Cloud credentials")
+				return nil, nil
+			}
+			got, err := p.GetIDaaSCredentialWithConfig(ctx, "a|read", parityConfig())
+			if got != nil {
+				t.Fatal("invalid mapping returned a token")
+			}
+			if tt.cancel {
+				if !stderrors.Is(err, context.Canceled) {
+					t.Fatalf("want cancellation, got %v", err)
+				}
+				return
+			}
+			var configErr *sdkerrors.ConfigError
+			if !stderrors.As(err, &configErr) || configErr.ErrorCode() != errCodeApplicationID {
+				t.Fatalf("want application ID resolution error, got %v", err)
+			}
+			if stderrors.Is(err, resolverErr) || strings.Contains(err.Error(), resolverErr.Error()) {
+				t.Fatal("resolver detail escaped through the public error")
+			}
+		})
+	}
 }
 
 func TestCredentialProvider_GetIDaaSCredential_WhenSuccessful(t *testing.T) {

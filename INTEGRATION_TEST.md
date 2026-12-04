@@ -3,15 +3,16 @@
 > 本文档的中文版见 [INTEGRATION_TEST_zh.md](INTEGRATION_TEST_zh.md)。
 
 Integration tests exercise the plugin against the real Alibaba Cloud EIAM
-`GenerateOauthToken` API. They are guarded by the `integration` build tag and
-are skipped when credentials or the default configuration are unavailable. An explicitly selected configuration that cannot be loaded fails the run.
+`GenerateOauthToken` API and use the `integration` build tag. With plain
+`go test`, an unavailable default configuration skips the tests. An
+explicitly selected configuration that cannot be loaded fails the run.
 
 ## Prerequisites
 
 ### 1. Alibaba Cloud credentials
 
-Export the credentials used by the Alibaba Cloud default credential chain
-(required):
+For the successful credential test or helper script, export the credentials
+used by the Alibaba Cloud default credential chain:
 
 ```bash
 export ALIBABA_CLOUD_ACCESS_KEY_ID='<your AK>'
@@ -65,6 +66,8 @@ For authorized Hangzhou preproduction testing, explicitly set `openApiEndpoint` 
 `eiam-pre.cn-hangzhou.aliyuncs.com` and use a network that can reach that service.
 TLS verification and port 443 remain required. Diagnose `OpenApiEndpointNotFound`
 as local endpoint validation, separately from service errors such as `InvalidVersion`.
+If the plugin returns `AlibabaCloudTlsVerificationRequired`, remove
+`httpConfiguration.unsafeIgnoreSslCert` or set it to `false`.
 When comparing with the official SDK, preserve its original API version/action and
 signing header values through any custom HTTP adapter.
 
@@ -101,9 +104,13 @@ Calls the real EIAM API to obtain a token and verifies:
 
 ### 2. TestIntegration_GetIDaaSCredential_InvalidCredentials
 
-Calls the API with invalid credentials and verifies:
-- an error is returned
-- the error message is clear
+Uses a synthetic access key to call EIAM and expects a client error with code
+`InvalidAccessKeyId` or `InvalidAccessKeyId.NotFound`. Run it independently with
+the configured test file:
+
+```bash
+IDAAS_CONFIG_FILE=config/integration-config.json go test -count=1 -tags=integration -run '^TestIntegration_GetIDaaSCredential_InvalidCredentials$'
+```
 
 ## Troubleshooting
 

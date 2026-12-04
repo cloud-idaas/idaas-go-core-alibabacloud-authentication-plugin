@@ -6,7 +6,7 @@ require (
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.1.16
 	github.com/alibabacloud-go/tea v1.4.0
 	github.com/aliyun/credentials-go v1.4.13
-	github.com/cloud-idaas/idaas-go-core-sdk v0.1.0-beta.2
+	github.com/cloud-idaas/idaas-go-core-sdk v0.1.0-beta.4
 )
 
 require (
@@ -21,5 +21,7 @@ require (
 	github.com/modern-go/reflect2 v1.0.2 // indirect
 	github.com/tjfoc/gmsm v1.4.1 // indirect
 	golang.org/x/net v0.26.0 // indirect
+	golang.org/x/sys v0.21.0 // indirect
+	golang.org/x/term v0.21.0 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
 )

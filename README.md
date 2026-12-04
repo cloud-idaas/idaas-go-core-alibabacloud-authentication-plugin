@@ -54,7 +54,7 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 
 | Module | Version used |
 |---|---|
-| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.2 |
+| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.4 |
 | [`darabonba-openapi/v2`](https://github.com/alibabacloud-go/darabonba-openapi) | v2.1.16 |
 | [`tea`](https://github.com/alibabacloud-go/tea) | v1.4.0 |
 | [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.13 |
@@ -97,8 +97,8 @@ Create `~/.cloud_idaas/client-config.json`:
 | Field | Required | Description |
 |---|---:|---|
 | idaasInstanceId | Yes | IDaaS EIAM instance ID |
-| clientId | Yes | IDaaS application ID |
-| scope | Yes | One or more `audience\|scopeValue` pairs (max 4096 chars, 100 values, single audience) |
+| clientId | Yes | IDaaS application ID by default. Use the OAuth client ID when supplying an application ID resolver |
+| scope | Yes | One or more `audience\|scopeValue` pairs for a single audience. Maximum 4096 bytes and 100 pairs before deduplication |
 | openApiEndpoint | Yes | Official EIAM endpoint (`eiam.<region>.aliyuncs.com` or `eiam-vpc.<region>.aliyuncs.com`), plus the explicitly configured Hangzhou preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com`. A bare host is accepted and normalized to `https://` at runtime; an explicit scheme must be `https` |
 | identityType | Yes | Must be `CLIENT` |
 | authnMethod | Yes | Must be `PLUGIN` (the Go Core SDK enum value, case-insensitive) |
@@ -119,13 +119,25 @@ Create `~/.cloud_idaas/client-config.json`:
 Timeouts are in milliseconds. `0` inherits the default; out-of-range values are
 rejected at startup.
 
+### Distinct OAuth client and EIAM application IDs
+
+Use `NewCredentialProviderWithApplicationIDResolver` to map the instance and
+OAuth client ID to the EIAM application ID. Keep the OAuth client ID in
+`clientId`. Before initializing Core, use its plugin registry to unregister
+`alibabacloud.PluginName` and register the configured provider, checking both
+operations for errors. An empty or failed mapping stops token acquisition.
+The resolver must support concurrent calls and honor its context. Core can
+reuse a cached token without calling the resolver, so keep each mapping stable
+for the lifetime of the process. Restart the application to apply a new mapping.
+
 ## Core alignment compatibility
 
-This iteration requires the published Core SDK `v0.1.0-beta.2` or a compatible later version. `GetIDaaSCredential`, `GetIDaaSCredentialWithContext` and `GetIDaaSCredentialWithConfig` return `(*credential.IDaaSTokenResponse, error)` and implement Core’s ordinary, context and configuration-snapshot plugin interfaces. This is a breaking Beta API change: upgrade Core and this plugin together; old and new contracts cannot be mixed. A local workspace is not required.
+This version uses the published Core SDK `v0.1.0-beta.4`. `GetIDaaSCredential`,
+`GetIDaaSCredentialWithContext` and `GetIDaaSCredentialWithConfig` keep the
+standard `(*credential.IDaaSTokenResponse, error)` signatures. Consumers of the
+earlier plugin contract should upgrade Core and the plugin together.
 
 `ExpiresAt == nil` means absent; Core derives the deadline from invocation start plus `ExpiresIn`. An explicit zero, negative or expired timestamp is invalid. Custom wrappers must return their embedded standard response explicitly. Core's generic credential-provider interfaces remain unchanged.
-
-The response preserves `expires_in`, `issued_token_type` and the conservative `expires_at` deadline. Missing/non-Bearer `token_type`, nonpositive TTL and expired results are rejected. The official SDK wire path uses Core's request-local connection/write/read budgets and emits Core/plugin versions, runtime/OS/architecture, configured hostname/application metadata and the caller's `ALIBABA_CLOUD_USER_AGENT`. Invalid header metadata is rejected before transmission. All invocations use independent configuration snapshots.
 
 ## Usage
 
@@ -151,12 +163,11 @@ func main() {
         log.Fatal(err)
     }
 
-    coreFactory := factory.GetInstance()
-    if err := coreFactory.Initialize(cfg); err != nil {
+    if err := factory.InitWithConfig(cfg); err != nil {
         log.Fatal(err)
     }
 
-    provider, err := coreFactory.CreateCredentialProvider()
+    provider, err := factory.GetIDaaSCredentialProvider()
     if err != nil {
         log.Fatal(err)
     }
@@ -184,13 +195,15 @@ go run ./samples/plugin_authentication.go \
 
 | Error code | Cause |
 |---|---|
-| `IDaaSCredentialProviderFactoryNotInit` | Factory not initialized — call `factory.GetInstance().Initialize(cfg)` first |
+| `IDaaSCredentialProviderFactoryNotInit` | Factory is uninitialized. Call `factory.InitWithConfig(cfg)` first |
 | `IDaaSInstanceIdNotFound` | `idaasInstanceId` is empty |
 | `ClientIdNotFound` | `clientId` is empty |
+| `ApplicationIdResolutionError` | The configured application ID resolver failed or returned a blank value |
 | `OpenApiEndpointNotFound` | `openApiEndpoint` is empty, not HTTPS, not an official EIAM endpoint, or contains a path/IP/non-443 port |
+| `AlibabaCloudTlsVerificationRequired` | TLS certificate verification is required. Remove `httpConfiguration.unsafeIgnoreSslCert` or set it to `false` |
 | `ConnectTimeoutNotValid` | `connectTimeout` is outside 2000–60000 ms |
 | `ReadTimeoutNotValid` | `readTimeout` is outside 2000–60000 ms |
-| `InvalidScope` | Scope is empty, exceeds 4096 chars, has more than 100 values, or is malformed (not `audience\|scopeValue`) |
+| `InvalidScope` | Scope is empty, exceeds 4096 bytes, contains more than 100 pairs before deduplication, or contains a malformed `audience\|scopeValue` pair |
 | `MultipleAudienceNotSupported` | Scope items reference more than one audience |
 | `UnsafeSDKDebugConfiguration` | `DEBUG` contains `dara`, `tea` or `credential`, which enable unsafe upstream logging; remove these flags before starting the process |
 
@@ -213,7 +226,9 @@ When the EIAM API returns an HTTP error, it is classified as follows:
 
 Errors retain their category, bounded service error code and structured `RequestId()` when available. Upstream messages, response bodies and raw causes are not exposed because they can contain credentials. Context cancellation remains identifiable with `errors.Is(err, context.Canceled)` or `context.DeadlineExceeded`.
 
-Context-aware calls stop waiting when canceled, including during Alibaba Cloud credential lookup. Credential sources without context support may finish later under their own timeouts; unfinished lookups are limited to 32 across plugin instances, and waiting for capacity also honors the caller’s context. Core continues to own token caching and refresh.
+Cancellation stops the caller from waiting for Alibaba Cloud credential
+lookup. A credential source without context support may continue until its own
+timeout. Core manages token caching and refresh.
 
 ## Development
 

@@ -30,7 +30,8 @@ func TestIntegrationRunnerPassesConfigAndDisablesCache(t *testing.T) {
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "custom config.json")
 	capture := filepath.Join(dir, "capture")
-	if err := os.WriteFile(configFile, []byte("{}"), 0600); err != nil {
+	configJSON := `{"openApiEndpoint":"synthetic-endpoint","extra":"synthetic-private-config"}`
+	if err := os.WriteFile(configFile, []byte(configJSON), 0600); err != nil {
 		t.Fatal(err)
 	}
 	// Capture the child environment without invoking Go or a cloud service.
@@ -51,8 +52,14 @@ func TestIntegrationRunnerPassesConfigAndDisablesCache(t *testing.T) {
 			} else {
 				t.Setenv("IDAAS_CONFIG_FILE", configFile)
 			}
-			if _, err := exec.Command("bash", args...).CombinedOutput(); err != nil {
+			output, err := exec.Command("bash", args...).CombinedOutput()
+			if err != nil {
 				t.Fatal("synthetic integration runner failed")
+			}
+			for _, value := range []string{"synthetic-endpoint", "synthetic-private-config", configFile} {
+				if strings.Contains(string(output), value) {
+					t.Fatal("runner logged a configuration value or path")
+				}
 			}
 			data, err := os.ReadFile(capture)
 			if err != nil {

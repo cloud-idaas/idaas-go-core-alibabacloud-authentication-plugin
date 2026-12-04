@@ -45,6 +45,28 @@ func (w *errorResponseWire) ExecuteContext(ctx context.Context, r *domain.HttpRe
 	}
 	return &domain.HttpResponse{StatusCode: w.status, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(w.body)}, nil
 }
+
+func TestInsecureTLSIsRejectedBeforeCredentialLookup(t *testing.T) {
+	for _, field := range []string{"unsafeIgnoreSslCert", "unsafeIgnoreSSLCert"} {
+		t.Run(field, func(t *testing.T) {
+			cfg := parityConfig()
+			if err := json.Unmarshal([]byte(`{"`+field+`":true}`), cfg.HttpConfiguration); err != nil {
+				t.Fatal(err)
+			}
+			provider := newCredentialProvider(func() (credentials.Credential, error) {
+				t.Fatal("insecure TLS configuration reached the cloud credential lookup")
+				return nil, nil
+			}, defaultClientFactory, time.Now)
+
+			_, err := provider.GetIDaaSCredentialWithConfig(context.Background(), "a|read", cfg)
+			var configErr *sdkerrors.ConfigError
+			if !errors.As(err, &configErr) || configErr.ErrorCode() != "AlibabaCloudTlsVerificationRequired" {
+				t.Fatalf("expected a TLS verification configuration error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestOfficialSDKErrorsRedactCredentialsAndKeepRequestID(t *testing.T) {
 	for _, status := range []int{403, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {

@@ -65,18 +65,22 @@ func mapTokenResponse(response *eiamTokenResponse, requestedAt, receivedAt time.
 	return result, nil
 }
 
-// tokenResponseRequestID prefers the service response field, then HTTP headers.
+// tokenResponseRequestID prefers a valid service response field, then valid HTTP headers.
 func tokenResponseRequestID(response *eiamTokenResponse) string {
 	if response == nil {
 		return ""
 	}
-	if response.Body != nil && response.Body.RequestId != nil && *response.Body.RequestId != "" {
-		return *response.Body.RequestId
+	if response.Body != nil && response.Body.RequestId != nil {
+		if id := safeDiagnosticValue(*response.Body.RequestId); id != "" {
+			return id
+		}
 	}
 	for _, name := range []string{"x-acs-request-id", "x-request-id", "x-ca-request-id"} {
 		for key, value := range response.Headers {
-			if value != nil && *value != "" && strings.EqualFold(key, name) {
-				return *value
+			if value != nil && strings.EqualFold(key, name) {
+				if id := safeDiagnosticValue(*value); id != "" {
+					return id
+				}
 			}
 		}
 	}

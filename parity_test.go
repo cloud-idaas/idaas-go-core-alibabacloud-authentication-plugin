@@ -22,6 +22,7 @@ import (
 	"github.com/aliyun/credentials-go/credentials"
 	"github.com/cloud-idaas/idaas-go-core-sdk/config"
 	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
+	sdkhttp "github.com/cloud-idaas/idaas-go-core-sdk/http"
 	"io"
 	"net/http"
 	"net/url"
@@ -66,7 +67,11 @@ func TestOfficialSDKWireUserAgentAndSnapshot(t *testing.T) {
 	p := newCredentialProvider(func() (credentials.Credential, error) {
 		return credentials.NewCredential(&credentials.Config{Type: dara.String("access_key"), AccessKeyId: dara.String("test-id"), AccessKeySecret: dara.String("test-secret")})
 	}, func(c *openapi.Config) (eiamTokenClient, error) {
-		c.HttpClient.(*coreHTTPBridge).client = wire
+		bridge := c.HttpClient.(*coreHTTPBridge)
+		if err := bridge.client.(*sdkhttp.DefaultHttpClient).RequireVerifiedTLS(); err != nil {
+			t.Fatalf("the official SDK transport must verify TLS: %v", err)
+		}
+		bridge.client = wire
 		return defaultClientFactory(c)
 	}, time.Now)
 	cfg := parityConfig()

@@ -16,6 +16,7 @@ package alibabacloud
 
 import (
 	stderrors "errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,6 +136,9 @@ func TestMapTokenResponseRequestIDSources(t *testing.T) {
 		{name: "ca header", headers: map[string]*string{"X-CA-REQUEST-ID": dara.String("ca-id")}, want: "ca-id"},
 		{name: "header without body", nilBody: true, headers: map[string]*string{"x-acs-request-id": dara.String("header-id")}, want: "header-id"},
 		{name: "empty body id", bodyID: dara.String(""), headers: map[string]*string{"x-request-id": dara.String("request-id")}, want: "request-id"},
+		{name: "oversized body id falls back", bodyID: dara.String(strings.Repeat("q", 129)), headers: map[string]*string{"x-acs-request-id": dara.String("header-id")}, want: "header-id"},
+		{name: "invalid header falls back", headers: map[string]*string{"x-acs-request-id": dara.String("invalid id"), "x-request-id": dara.String("request-id")}, want: "request-id"},
+		{name: "oversized header omitted", headers: map[string]*string{"x-acs-request-id": dara.String(strings.Repeat("q", 129))}},
 		{name: "empty headers", headers: map[string]*string{"x-acs-request-id": nil, "x-request-id": dara.String(""), "other": dara.String("unrelated")}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

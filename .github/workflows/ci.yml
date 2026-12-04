@@ -42,6 +42,10 @@ jobs:
         working-directory: plugin
         run: go test -race -cover ./...
 
+      - name: Compile integration tests
+        working-directory: plugin
+        run: go test -mod=readonly -tags=integration -run '^$' ./...
+
   vulnerability-scan:
     runs-on: ubuntu-latest
     steps:

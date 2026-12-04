@@ -46,7 +46,7 @@ EIAM `GenerateOauthToken`，请求签名由官方 OpenAPI 运行库处理。
 
 | 模块 | 使用版本 |
 |---|---|
-| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.2 |
+| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.4 |
 | [`darabonba-openapi/v2`](https://github.com/alibabacloud-go/darabonba-openapi) | v2.1.16 |
 | [`tea`](https://github.com/alibabacloud-go/tea) | v1.4.0 |
 | [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.13 |
@@ -88,8 +88,8 @@ go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 | 字段 | 必填 | 说明 |
 |---|---:|---|
 | idaasInstanceId | 是 | IDaaS EIAM 实例 ID |
-| clientId | 是 | IDaaS 应用 ID |
-| scope | 是 | 一个或多个 `audience\|scopeValue` 对（最长 4096 字符，最多 100 个值，单一 audience） |
+| clientId | 是 | 默认填 IDaaS 应用 ID。使用应用 ID 映射函数时填 OAuth client ID |
+| scope | 是 | 一个或多个使用同一 audience 的 `audience\|scopeValue` 对。输入最多 4096 字节，去重前最多 100 对 |
 | openApiEndpoint | 是 | 官方 EIAM Endpoint（`eiam.<region>.aliyuncs.com` 或 `eiam-vpc.<region>.aliyuncs.com`），以及显式配置的杭州预发地址 `eiam-pre.cn-hangzhou.aliyuncs.com`。可直接写裸 host，运行时自动补全为 `https://`；显式 scheme 时仅允许 `https` |
 | identityType | 是 | 必须为 `CLIENT` |
 | authnMethod | 是 | 必须为 `plugin`（Go Core SDK 枚举值，大小写不敏感） |
@@ -109,9 +109,21 @@ go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 
 超时单位为毫秒。`0` 使用默认值；超出范围的值会在启动时被拒绝。
 
+### OAuth client ID 与 EIAM 应用 ID 不同
+
+用 `NewCredentialProviderWithApplicationIDResolver` 按实例和 OAuth client ID
+映射到 EIAM 应用 ID，配置中的 `clientId` 保留 OAuth client ID。
+初始化 Core 前，在 Core 插件注册表注销 `alibabacloud.PluginName`，再注册
+配置后的 Provider，并处理两步的错误。映射失败或返回空值时，获取令牌会报错。
+映射函数须支持并发调用并响应 Context 取消。Core 可以直接复用缓存的令牌，
+因此每条映射在进程生命周期内应保持稳定。更新映射后，重启应用使其生效。
+
 ## Core 对齐兼容性
 
-本次改造依赖已发布的 Core SDK `v0.1.0-beta.2` 或兼容的后续版本。`GetIDaaSCredential`、`GetIDaaSCredentialWithContext` 和 `GetIDaaSCredentialWithConfig` 均返回 `(*credential.IDaaSTokenResponse, error)`，实现 Core 的普通、Context 和配置快照插件接口。这是 Beta API 的不兼容变更：Core 和本插件须配套升级，新旧契约不能混用；使用时无需本地 workspace。
+当前版本使用已发布的 Core SDK `v0.1.0-beta.4`。`GetIDaaSCredential`、
+`GetIDaaSCredentialWithContext` 和 `GetIDaaSCredentialWithConfig`
+继续返回标准的 `(*credential.IDaaSTokenResponse, error)`。
+仍使用早期插件契约的调用方需配套升级 Core 和插件。
 
 `ExpiresAt == nil` 表示未提供绝对期限，由 Core 按调用开始时间加 `ExpiresIn` 推导；显式零、负数或已过期时间戳会被拒绝。自定义包装类型须显式返回内嵌的标准响应。Core 的通用凭证提供者接口保持不变。
 
@@ -139,12 +151,11 @@ func main() {
         log.Fatal(err)
     }
 
-    coreFactory := factory.GetInstance()
-    if err := coreFactory.Initialize(cfg); err != nil {
+    if err := factory.InitWithConfig(cfg); err != nil {
         log.Fatal(err)
     }
 
-    provider, err := coreFactory.CreateCredentialProvider()
+    provider, err := factory.GetIDaaSCredentialProvider()
     if err != nil {
         log.Fatal(err)
     }
@@ -172,13 +183,15 @@ go run ./samples/plugin_authentication.go \
 
 | 错误码 | 原因 |
 |---|---|
-| `IDaaSCredentialProviderFactoryNotInit` | 工厂未初始化 — 请先调用 `factory.GetInstance().Initialize(cfg)` |
+| `IDaaSCredentialProviderFactoryNotInit` | 工厂未初始化。请先调用 `factory.InitWithConfig(cfg)` |
 | `IDaaSInstanceIdNotFound` | `idaasInstanceId` 为空 |
 | `ClientIdNotFound` | `clientId` 为空 |
+| `ApplicationIdResolutionError` | 配置的应用 ID 映射函数失败或返回空值 |
 | `OpenApiEndpointNotFound` | `openApiEndpoint` 为空、非 HTTPS、非官方 EIAM Endpoint，或包含路径/IP/非 443 端口 |
+| `AlibabaCloudTlsVerificationRequired` | 必须校验 TLS 证书。删除 `httpConfiguration.unsafeIgnoreSslCert` 或设为 `false` |
 | `ConnectTimeoutNotValid` | `connectTimeout` 不在 2000–60000 ms 范围内 |
 | `ReadTimeoutNotValid` | `readTimeout` 不在 2000–60000 ms 范围内 |
-| `InvalidScope` | Scope 为空、超过 4096 字符、超过 100 个值，或格式错误（非 `audience\|scopeValue`） |
+| `InvalidScope` | Scope 为空、超过 4096 字节、去重前超过 100 对，或存在格式错误的 `audience\|scopeValue` 对 |
 | `MultipleAudienceNotSupported` | Scope 项引用了多个不同的 audience |
 | `UnsafeSDKDebugConfiguration` | `DEBUG` 包含 `dara`、`tea` 或 `credential`，会启用可能泄漏凭据的上游日志；须在进程启动前移除这些标志 |
 
@@ -201,7 +214,8 @@ EIAM API 返回 HTTP 错误时，按以下方式分类：
 
 错误保留类别、经过长度和格式校验的服务端错误码，以及可用时的结构化 `RequestId()`。上游错误消息、响应正文和原始 cause 可能含凭据，因此不向调用方透出。取消和超时仍可通过 `errors.Is(err, context.Canceled)` 或 `context.DeadlineExceeded` 判断。
 
-带 Context 的调用在取消后停止等待，包括等待阿里云凭据查询时。上游凭据源若不支持 Context，底层查询仍可能继续到其自身超时；所有插件实例合计最多保留 32 个未结束的查询，等待空位也遵守调用方的 Context。Token 缓存与轮转仍由 Core 负责。
+取消 Context 后，调用方停止等待阿里云凭据查询。不支持 Context 的凭据源可能继续运行到自身超时。
+令牌缓存与轮转由 Core 管理。
 
 ## 开发验证
 

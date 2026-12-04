@@ -6,7 +6,7 @@
 
 ### 1. 配置阿里云凭证
 
-设置环境变量（必须）：
+运行正向取证用例或集成脚本时，设置以下环境变量：
 
 ```bash
 export ALIBABA_CLOUD_ACCESS_KEY_ID='你的AK'
@@ -61,7 +61,9 @@ vim config/integration-config.json
 杭州预发联验显式配置 `openApiEndpoint=eiam-pre.cn-hangzhou.aliyuncs.com`，
 并使用能够访问该服务的网络；保持 HTTPS 证书校验和 443 端口。
 `OpenApiEndpointNotFound` 属于本地端点校验，应与服务端 `InvalidVersion` 等
-错误分开定位。与官方 SDK 对照时，自定义 HTTP 适配层须完整保留 API 版本、
+错误分开定位。遇到 `AlibabaCloudTlsVerificationRequired` 时，删除
+`httpConfiguration.unsafeIgnoreSslCert` 或设为 `false`。
+与官方 SDK 对照时，自定义 HTTP 适配层须完整保留 API 版本、
 操作名、签名及 Content-Type 等原始请求头值。
 
 ## 运行集成测试
@@ -97,9 +99,13 @@ go test -count=1 -v -tags=integration -run TestIntegration
 
 ### 2. TestIntegration_GetIDaaSCredential_InvalidCredentials
 
-使用无效凭证调用 API，验证：
-- 正确返回错误
-- 错误信息清晰
+使用合成的无效访问密钥调用 EIAM，断言返回客户端错误，错误码为
+`InvalidAccessKeyId` 或 `InvalidAccessKeyId.NotFound`。
+可以使用测试配置文件单独运行：
+
+```bash
+IDAAS_CONFIG_FILE=config/integration-config.json go test -count=1 -tags=integration -run '^TestIntegration_GetIDaaSCredential_InvalidCredentials$'
+```
 
 ## 常见问题
 

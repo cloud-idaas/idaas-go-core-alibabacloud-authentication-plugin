@@ -23,7 +23,7 @@ echo "OK: Alibaba Cloud credentials are set"
 CONFIG_FILE=${1:-${IDAAS_CONFIG_FILE:-"config/integration-config.json"}}
 
 if [ ! -f "$CONFIG_FILE" ]; then
-    echo "Error: config file not found: $CONFIG_FILE"
+    echo "Error: config file not found"
     echo ""
     echo "Create it first:"
     echo "  1. Copy the template: cp config/integration-config.json.template config/integration-config.json"
@@ -32,20 +32,7 @@ if [ ! -f "$CONFIG_FILE" ]; then
     exit 1
 fi
 
-echo "OK: config file: $CONFIG_FILE"
-echo ""
-
-# Show non-sensitive configuration summary
-echo "Configuration summary:"
-if command -v jq &> /dev/null; then
-    echo "  Instance ID: $(jq -r '.idaasInstanceId' "$CONFIG_FILE")"
-    echo "  Client ID:   $(jq -r '.clientId' "$CONFIG_FILE")"
-    echo "  Scope:       $(jq -r '.scope' "$CONFIG_FILE")"
-    echo "  Endpoint:    $(jq -r '.openApiEndpoint' "$CONFIG_FILE")"
-else
-    echo "  (install jq for a formatted summary; falling back to raw fields)"
-    grep -E '"(idaasInstanceId|clientId|scope|openApiEndpoint)"' "$CONFIG_FILE" || true
-fi
+echo "OK: config file found"
 echo ""
 
 echo "=========================================="

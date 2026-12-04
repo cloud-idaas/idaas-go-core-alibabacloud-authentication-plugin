@@ -60,12 +60,20 @@ func hasUnsafeSDKDebug(value string) bool {
 	return false
 }
 
+// ApplicationIDResolver maps an IDaaS instance and OAuth client ID to the
+// EIAM ApplicationId used to request a token. It must support concurrent
+// invocations and honor cancellation. An empty result fails the request.
+// Keep each mapping stable while Core uses the provider. Core can reuse
+// cached credentials without invoking the resolver.
+type ApplicationIDResolver func(ctx context.Context, instanceID, clientID string) (string, error)
+
 // CredentialProvider obtains IDaaS machine credentials through Alibaba Cloud
 // EIAM. Token caching and refresh coordination are handled by the Core SDK.
 type CredentialProvider struct {
-	newCredential credentialFactory
-	newClient     clientFactory
-	now           func() time.Time
+	newCredential        credentialFactory
+	newClient            clientFactory
+	now                  func() time.Time
+	resolveApplicationID ApplicationIDResolver
 }
 
 var (
@@ -85,6 +93,15 @@ func NewCredentialProvider() *CredentialProvider {
 		defaultClientFactory,
 		time.Now,
 	)
+}
+
+// NewCredentialProviderWithApplicationIDResolver creates a provider for
+// applications whose EIAM ApplicationId differs from their OAuth client ID.
+// A nil resolver uses the configured client ID as the application ID.
+func NewCredentialProviderWithApplicationIDResolver(resolve ApplicationIDResolver) *CredentialProvider {
+	p := NewCredentialProvider()
+	p.resolveApplicationID = resolve
+	return p
 }
 
 func defaultCredentialFactory() (credentials.Credential, error) {
@@ -159,11 +176,26 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 	if err != nil {
 		return nil, err
 	}
+	if cfg.HttpConfiguration != nil && cfg.HttpConfiguration.UnsafeIgnoreSSLCert {
+		return nil, sdkerrors.NewConfigError(errCodeTLSVerificationRequired, "Alibaba Cloud EIAM requires TLS certificate verification. Remove httpConfiguration.unsafeIgnoreSslCert or set it to false", nil)
+	}
 	if err := validateHTTPTimeouts(cfg.HttpConfiguration); err != nil {
 		return nil, err
 	}
 	if unsafeSDKDebug || hasUnsafeSDKDebug(os.Getenv("DEBUG")) {
 		return nil, sdkerrors.NewConfigError(errCodeUnsafeSDKDebug, "disable Alibaba Cloud SDK DEBUG flags (dara, tea, credential) before starting the process to protect credentials", nil)
+	}
+
+	applicationID := cfg.ClientId
+	if p.resolveApplicationID != nil {
+		resolved, err := p.resolveApplicationID(ctx, cfg.InstanceId, cfg.ClientId)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		applicationID = strings.TrimSpace(resolved)
+		if err != nil || applicationID == "" {
+			return nil, sdkerrors.NewConfigError(errCodeApplicationID, "failed to resolve EIAM application ID", safeErrorCause(err))
+		}
 	}
 
 	newCredential := p.newCredential
@@ -204,7 +236,7 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 		hc = cfg.HttpConfiguration
 		hc.ApplyDefaults()
 	}
-	transport := sdkhttp.NewDefaultHttpClientWithOptions(hc.ConnectTimeout, hc.ReadTimeout, hc.UnsafeIgnoreSSLCert)
+	transport := sdkhttp.NewDefaultHttpClient(hc.ConnectTimeout, hc.ReadTimeout)
 	defer transport.CloseIdleConnections()
 	clientConfig := &openapi.Config{
 		UserAgent:  dara.String(ua),
@@ -232,7 +264,7 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 
 	request := &eiamTokenRequest{
 		InstanceId:    dara.String(cfg.InstanceId),
-		ApplicationId: dara.String(cfg.ClientId),
+		ApplicationId: dara.String(applicationID),
 		Audience:      dara.String(parsedScope.audience),
 		ScopeValues:   dara.StringSlice(parsedScope.scopeValues),
 	}
