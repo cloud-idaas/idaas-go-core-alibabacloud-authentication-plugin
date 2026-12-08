@@ -2,7 +2,10 @@
 
 ## Prepare the release
 
-1. Publish the Core version required by `go.mod` first.
+1. Publish the latest Core version with shared plugin transport support first,
+   then update `go.mod` and `go.sum` to select that release. Confirm that it
+   supplies the callback transport during warmup and refresh and honors
+   file-based `useHttpsProxy: false` over environment proxy settings.
 2. With no local module replacements, update dependencies and verify them:
 
    ```sh
@@ -18,6 +21,10 @@
 4. Pass every [CI](.github/workflows/ci.yml) job on the exact revision to release.
    Verify the plugin's public interfaces against the selected Core version and
    record real EIAM acceptance separately from unit tests.
+
+Verify that the resolved Core version matches the release dependency selected
+in `go.mod`, with no workspace or local replacement, and run the
+[published-version checks](CONTRIBUTING.md#testing-with-the-published-core).
 
 ## Publish
 

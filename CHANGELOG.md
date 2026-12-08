@@ -9,10 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Support a caller-owned HTTP client for EIAM token requests through `WithHTTPClient`.
+- Reuse the Core-managed HTTP transport during warmup and refresh when Core
+  supplies it through the configuration callback.
 - Support an optional application ID resolver for applications with distinct OAuth client and EIAM application IDs.
+- Propagate Core `httpConfiguration` proxy settings (`useHttpsProxy`/`httpsProxy`, `IDAAS_USE_HTTPS_PROXY` / `HTTPS_PROXY`, and frozen `factory.GetProxyConfig()` snapshots) to EIAM OpenAPI HTTP requests, and preserve classified `HttpError`/`ConfigError` codes (including `ProxyError`, `ProxyConnectError`, `ConnectionRefused`, `ConnectError`, and `InvalidProxyConfiguration`) without retaining unsafe causes.
 
 ### Fixed
 
+- Preserve file proxy settings in the documented initialization example and runnable sample by using `factory.Init(path)`.
+- Preserve file proxy settings in both real-API integration tests. The positive case uses the default registered plugin through Core; the invalid-credential case passes the same file proxy settings directly to its provider.
 - Require TLS certificate verification for EIAM token requests. Remove `httpConfiguration.unsafeIgnoreSslCert` or set it to `false` before upgrading.
 - Apply diagnostic field validation to request IDs on invalid token responses.
 - Avoid printing configuration values or paths in the integration runner.
@@ -22,7 +28,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Upgrade the Core SDK dependency to the published `v0.1.0-beta.4`.
+- Upgrade the Core SDK dependency to the published `v0.1.1-beta.1`.
+
+### Core compatibility
+
+The release pairing uses Core `v0.1.1-beta.1` with shared plugin transport support. With
+Core's default HTTP client, the default plugin uses the same resolved route and
+connection pool for warmup and refresh. File-based `useHttpsProxy: false`
+overrides environment proxy settings. A client supplied through `WithHTTPClient`
+still takes precedence. The current checkout's `go.mod` selects the published
+`v0.1.1-beta.1`; verify that pairing as described in
+[the release procedure](RELEASE.md#prepare-the-release).
+
+Core `v0.1.1-beta.0` uses the client-only callback. The plugin's first warmup
+resolves environment routing even when the file specifies a proxy or
+`useHttpsProxy=false`. Initialized calls matching the current Core configuration
+can inherit its frozen snapshot. That Core release also permits JSON `false` to
+fall back to the environment. Supply a client through `WithHTTPClient` when the
+same explicit EIAM route or connection pool is needed during warmup and refresh.
+
+Consumers of the earlier generic plugin response contract must upgrade Core and
+the plugin together. Provider implementation details are in the
+[extension contract](CONTRIBUTING.md#plugin-extension-contract).
 
 ## [v0.1.0-beta.2]
 

@@ -29,11 +29,13 @@ import (
 
 // Reuse Core request-local phase deadlines on the official SDK's actual wire path.
 type coreHTTPBridge struct {
-	ctx    context.Context
-	client sdkhttp.HttpClient
+	ctx               context.Context
+	client            sdkhttp.HttpClient
+	responseRequestID string
 }
 
 func (c *coreHTTPBridge) Call(request *http.Request, _ *http.Transport) (*http.Response, error) {
+	c.responseRequestID = ""
 	headers := make(map[string]string, len(request.Header))
 	for key, values := range request.Header {
 		// The official SDK writes some lowercase keys directly. Header.Get
@@ -64,6 +66,13 @@ func (c *coreHTTPBridge) Call(request *http.Request, _ *http.Transport) (*http.R
 	response, err := c.client.ExecuteContext(c.ctx, &domain.HttpRequest{Method: enums.HttpMethod(request.Method), URL: request.URL.String(), Headers: headers, Body: body})
 	if err != nil {
 		return nil, err
+	}
+	if response.StatusCode >= http.StatusBadRequest {
+		// The OpenAPI runtime does not include these headers in its error.
+		metadata := domain.HttpResponse{Headers: response.Headers}
+		c.responseRequestID = metadata.RequestIdMatching(func(value string) bool {
+			return safeDiagnosticValue(value) != ""
+		}, "X-Acs-Request-Id")
 	}
 	return &http.Response{StatusCode: response.StatusCode, Header: response.Headers, Body: io.NopCloser(strings.NewReader(string(response.Body))), Request: request}, nil
 }

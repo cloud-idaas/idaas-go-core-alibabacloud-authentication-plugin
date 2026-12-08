@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -74,6 +75,7 @@ type CredentialProvider struct {
 	newClient            clientFactory
 	now                  func() time.Time
 	resolveApplicationID ApplicationIDResolver
+	httpClient           sdkhttp.HttpClient
 }
 
 var (
@@ -84,6 +86,15 @@ var (
 
 // AlibabaCloudPlugin is retained as a compatibility alias.
 type AlibabaCloudPlugin = CredentialProvider
+
+// WithHTTPClient sets the caller-owned client for EIAM token requests. Set it
+// before registering or using the provider. A non-nil client must honor request
+// contexts, support concurrent use, and implement RequireVerifiedTLS() error.
+// A nil client restores the plugin's default HTTP transport behavior.
+func (p *CredentialProvider) WithHTTPClient(client sdkhttp.HttpClient) *CredentialProvider {
+	p.httpClient = client
+	return p
+}
 
 // NewCredentialProvider creates a provider backed by the Alibaba Cloud default
 // credential chain and the official Alibaba Cloud OpenAPI runtime.
@@ -142,11 +153,44 @@ func (p *CredentialProvider) GetIDaaSCredential(scope string) (*credential.IDaaS
 // Cancellation stops waiting for cloud credentials; an upstream lookup without
 // context support may continue until its own timeout, under a concurrency limit.
 func (p *CredentialProvider) GetIDaaSCredentialWithContext(ctx context.Context, scope string) (*credential.IDaaSTokenResponse, error) {
-	return p.GetIDaaSCredentialWithConfig(ctx, scope, factory.GetInstance().GetConfig()) //nolint:staticcheck // Core exposes the complete legacy-call configuration snapshot only through the instance API.
+	cfg := factory.GetInstance().GetConfig() //nolint:staticcheck // Core exposes the complete legacy-call configuration snapshot only through the instance API.
+	return p.GetIDaaSCredentialWithConfig(ctx, scope, cfg)
 }
 
-// GetIDaaSCredentialWithConfig uses only this invocation's configuration snapshot.
+// GetIDaaSCredentialWithConfig uses the client's configuration snapshot and
+// borrows the factory transport when Core supplies it for this invocation.
 func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, scope string, cfg *config.IDaaSClientConfig) (*credential.IDaaSTokenResponse, error) {
+	if p.httpClient != nil {
+		return p.getIDaaSCredential(ctx, scope, cfg, p.httpClient, nil)
+	}
+	f := factory.GetInstance()
+	// Structural detection also allows this plugin to run with older Core releases.
+	if source, ok := any(f).(interface {
+		GetPluginHTTPClient(context.Context) (sdkhttp.HttpClient, error)
+	}); ok {
+		client, err := source.GetPluginHTTPClient(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if client != nil {
+			return p.getIDaaSCredential(ctx, scope, cfg, client, nil)
+		}
+	}
+	if cfg != nil && f.IsInitialized() && reflect.DeepEqual(cfg, f.GetConfig()) {
+		return p.getIDaaSCredentialWithProxy(ctx, scope, cfg, f.GetProxyConfig())
+	}
+	return p.getIDaaSCredential(ctx, scope, cfg, nil, nil)
+}
+
+func (p *CredentialProvider) getIDaaSCredentialWithProxy(ctx context.Context, scope string, cfg *config.IDaaSClientConfig, proxy *config.ProxyConfiguration) (*credential.IDaaSTokenResponse, error) {
+	if proxy == nil {
+		direct := false
+		proxy = &config.ProxyConfiguration{UseHttpsProxy: &direct}
+	}
+	return p.getIDaaSCredential(ctx, scope, cfg, p.httpClient, proxy)
+}
+
+func (p *CredentialProvider) getIDaaSCredential(ctx context.Context, scope string, cfg *config.IDaaSClientConfig, transport sdkhttp.HttpClient, proxyConfig *config.ProxyConfiguration) (*credential.IDaaSTokenResponse, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -154,6 +198,7 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 		return nil, err
 	}
 	cfg = cfg.Clone()
+	proxyConfig = proxyConfig.Clone()
 	if cfg == nil {
 		return nil, sdkerrors.NewConfigError(
 			constants.IDaaSCredentialProviderFactoryNotInit,
@@ -181,6 +226,12 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 	}
 	if err := validateHTTPTimeouts(cfg.HttpConfiguration); err != nil {
 		return nil, err
+	}
+	if transport != nil {
+		tls, ok := transport.(interface{ RequireVerifiedTLS() error })
+		if !ok || tls.RequireVerifiedTLS() != nil {
+			return nil, sdkerrors.NewConfigError(errCodeTLSVerificationRequired, "Alibaba Cloud EIAM requires an HTTP client with verified TLS", nil)
+		}
 	}
 	if unsafeSDKDebug || hasUnsafeSDKDebug(os.Getenv("DEBUG")) {
 		return nil, sdkerrors.NewConfigError(errCodeUnsafeSDKDebug, "disable Alibaba Cloud SDK DEBUG flags (dara, tea, credential) before starting the process to protect credentials", nil)
@@ -231,16 +282,18 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 	if err := config.ValidateUserAgentValue(ua); err != nil {
 		return nil, err
 	}
-	hc := config.DefaultHttpConfiguration()
-	if cfg.HttpConfiguration != nil {
-		hc = cfg.HttpConfiguration
-		hc.ApplyDefaults()
+	if transport == nil {
+		owned, err := sdkhttp.NewDefaultHttpClientWithProxy(cfg.HttpConfiguration, proxyConfig)
+		if err != nil {
+			return nil, err
+		}
+		defer owned.CloseIdleConnections()
+		transport = owned
 	}
-	transport := sdkhttp.NewDefaultHttpClient(hc.ConnectTimeout, hc.ReadTimeout)
-	defer transport.CloseIdleConnections()
+	bridge := &coreHTTPBridge{ctx: ctx, client: transport}
 	clientConfig := &openapi.Config{
 		UserAgent:  dara.String(ua),
-		HttpClient: &coreHTTPBridge{ctx: ctx, client: transport},
+		HttpClient: bridge,
 		Credential: &contextCloudCredential{Credential: cloudCredential, ctx: ctx},
 		Endpoint:   dara.String(endpoint),
 		Protocol:   dara.String("HTTPS"),
@@ -276,7 +329,7 @@ func (p *CredentialProvider) GetIDaaSCredentialWithConfig(ctx context.Context, s
 		return nil, ctxErr
 	}
 	if err != nil {
-		return nil, translateSDKError(err)
+		return nil, translateSDKError(err, bridge.responseRequestID)
 	}
 	return mapTokenResponse(response, requestedAt, now())
 }

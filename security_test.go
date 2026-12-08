@@ -35,15 +35,16 @@ import (
 
 type errorResponseWire struct {
 	parityWire
-	status int
-	body   string
+	status  int
+	headers http.Header
+	body    string
 }
 
 func (w *errorResponseWire) ExecuteContext(ctx context.Context, r *domain.HttpRequest) (*domain.HttpResponse, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return &domain.HttpResponse{StatusCode: w.status, Headers: http.Header{"Content-Type": {"application/json"}}, Body: []byte(w.body)}, nil
+	return &domain.HttpResponse{StatusCode: w.status, Headers: w.headers, Body: []byte(w.body)}, nil
 }
 
 func TestInsecureTLSIsRejectedBeforeCredentialLookup(t *testing.T) {
@@ -68,36 +69,50 @@ func TestInsecureTLSIsRejectedBeforeCredentialLookup(t *testing.T) {
 }
 
 func TestOfficialSDKErrorsRedactCredentialsAndKeepRequestID(t *testing.T) {
+	const marker = "synthetic-review-sensitive-token"
 	for _, status := range []int{403, 503} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			marker := "synthetic-review-sensitive-token"
-			body, _ := json.Marshal(map[string]interface{}{"Code": "InvalidParameter", "Message": "access_token=" + marker, "RequestId": "review-request-id", "DiagnosticToken": marker})
-			wire := &errorResponseWire{status: status, body: string(body)}
-			p := newCredentialProvider(func() (credentials.Credential, error) {
-				return credentials.NewCredential(&credentials.Config{Type: dara.String("access_key"), AccessKeyId: dara.String("synthetic-id"), AccessKeySecret: dara.String("synthetic-secret")})
-			}, func(cfg *openapi.Config) (eiamTokenClient, error) {
-				cfg.HttpClient.(*coreHTTPBridge).client = wire
-				return defaultClientFactory(cfg)
-			}, time.Now)
-			_, err := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
-			if err == nil {
-				t.Fatal("expected upstream failure")
-			}
-			for _, format := range []string{"%v", "%+v", "%#v"} {
-				if strings.Contains(fmt.Sprintf(format, err), marker) {
-					t.Errorf("credential marker disclosed via format %s", format)
+		for _, tc := range []struct {
+			name, bodyID, headerID, want string
+		}{
+			{"body wins", "review-body-id", "review-header-id", "review-body-id"},
+			{"header only", "", "review-header-id", "review-header-id"},
+			{"invalid body falls back", "token=" + marker, "review-header-id", "review-header-id"},
+			{"unsafe header ignored", "", "token=" + marker, ""},
+		} {
+			t.Run(fmt.Sprintf("%d/%s", status, tc.name), func(t *testing.T) {
+				data := map[string]string{"Code": "InvalidParameter", "Message": "access_token=" + marker, "DiagnosticToken": marker}
+				if tc.bodyID != "" {
+					data["RequestId"] = tc.bodyID
 				}
-			}
-			if e, ok := err.(interface{ RequestId() string }); !ok || e.RequestId() != "review-request-id" {
-				t.Error("structured request ID lost")
-			}
-			for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
-				if strings.Contains(cause.Error(), marker) {
-					t.Error("cause retains credential marker")
-					break
+				body, _ := json.Marshal(data)
+				wire := &errorResponseWire{
+					status:  status,
+					headers: http.Header{"Content-Type": {"application/json"}, "X-Acs-Request-Id": {tc.headerID}},
+					body:    string(body),
 				}
-			}
-		})
+				p := newCredentialProvider(func() (credentials.Credential, error) {
+					return credentials.NewCredential(&credentials.Config{Type: dara.String("access_key"), AccessKeyId: dara.String("synthetic-id"), AccessKeySecret: dara.String("synthetic-secret")})
+				}, func(cfg *openapi.Config) (eiamTokenClient, error) {
+					cfg.HttpClient.(*coreHTTPBridge).client = wire
+					return defaultClientFactory(cfg)
+				}, time.Now)
+				_, err := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+				if !sdkerrors.HasCode(err, "InvalidParameter") || sdkerrors.RequestIdOf(err) != tc.want {
+					t.Fatal("structured error code or request ID lost")
+				}
+				for _, format := range []string{"%v", "%+v", "%#v"} {
+					if strings.Contains(fmt.Sprintf(format, err), marker) {
+						t.Errorf("credential marker disclosed via format %s", format)
+					}
+				}
+				for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
+					if strings.Contains(cause.Error(), marker) {
+						t.Error("cause retains credential marker")
+						break
+					}
+				}
+			})
+		}
 	}
 }
 func TestCredentialFactoryErrorRedactsCredentials(t *testing.T) {

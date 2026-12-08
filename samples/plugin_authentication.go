@@ -33,43 +33,54 @@ import (
 	"fmt"
 	"log"
 
+	alibabacloud "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin"
 	"github.com/cloud-idaas/idaas-go-core-sdk/config"
 	"github.com/cloud-idaas/idaas-go-core-sdk/factory"
-
-	// Import the plugin for its side effect to auto-register with PluginRegistry.
-	_ "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin"
+	sdkhttp "github.com/cloud-idaas/idaas-go-core-sdk/http"
+	"github.com/cloud-idaas/idaas-go-core-sdk/plugin"
 )
 
 func main() {
 	configPath := flag.String("config", "", "path to IDaaS client config file")
+	reuseTransport := flag.Bool("reuse-eiam-transport", false, "use one EIAM HTTP client for warmup and refresh")
 	flag.Parse()
-
-	reader := config.NewConfigReader()
-	cfg, err := reader.LoadWithPriority(*configPath)
-	if err != nil {
-		log.Fatalf("Failed to load configuration: %v", err)
+	if err := run(*configPath, *reuseTransport); err != nil {
+		log.Fatal(err)
 	}
+}
 
-	if err = factory.InitWithConfig(cfg); err != nil {
-		log.Fatalf("Failed to initialize factory: %v", err)
+func run(configPath string, reuseTransport bool) error {
+	if reuseTransport {
+		cfg, transport, err := loadSharedEIAMTransport(configPath)
+		if err != nil {
+			return err
+		}
+		defer transport.CloseIdleConnections()
+
+		registry := plugin.GetInstance()
+		if err := registry.Unregister(alibabacloud.PluginName); err != nil {
+			return err
+		}
+		if err := registry.Register(alibabacloud.NewCredentialProvider().WithHTTPClient(transport)); err != nil {
+			return err
+		}
+		if err := factory.InitWithConfigAndProxy(cfg, transport.ResolvedProxyConfig()); err != nil {
+			return err
+		}
+	} else if err := factory.Init(configPath); err != nil {
+		return err
 	}
 
 	defer factory.Reset()
 
 	provider, err := factory.GetIDaaSCredentialProvider()
 	if err != nil {
-		log.Fatalf("Failed to create credential provider: %v", err)
+		return err
 	}
-
-	authnMethod := ""
-	if cfg.AuthnConfiguration != nil {
-		authnMethod = string(cfg.AuthnConfiguration.AuthnMethod)
-	}
-	fmt.Printf("Getting access token (authnMethod=%s)...\n", authnMethod)
 
 	cred, err := provider.GetCredential()
 	if err != nil {
-		log.Fatalf("Failed to get credential: %v", err)
+		return err
 	}
 
 	fmt.Println("✅ Access Token obtained successfully!")
@@ -78,4 +89,24 @@ func main() {
 	if scope := cred.GetScope(); scope != "" {
 		fmt.Printf("   Scope:      %s\n", scope)
 	}
+	return nil
+}
+
+func loadSharedEIAMTransport(configPath string) (*config.IDaaSClientConfig, *sdkhttp.DefaultHttpClient, error) {
+	cfg, proxy, err := config.NewConfigReader().LoadWithPriorityWithProxy(configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.HttpConfiguration != nil && cfg.HttpConfiguration.UnsafeIgnoreSSLCert {
+		return nil, nil, fmt.Errorf("EIAM requires TLS certificate verification")
+	}
+	// Honor an explicit file-level disable even when Core beta.0 would fall back to the environment.
+	if proxy != nil && proxy.UseHttpsProxy != nil && !*proxy.UseHttpsProxy {
+		proxy = &config.ProxyConfiguration{UseHttpsProxy: proxy.UseHttpsProxy}
+	}
+	transport, err := sdkhttp.NewDefaultHttpClientWithProxy(cfg.HttpConfiguration, proxy)
+	if err != nil {
+		return nil, nil, err
+	}
+	return cfg, transport, nil
 }

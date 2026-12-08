@@ -14,6 +14,8 @@ credential chain and calls EIAM
 [GenerateOauthToken](https://www.alibabacloud.com/help/en/idaas/eiam/developer-reference/api-eiam-2021-12-01-generateoauthtoken)
 to acquire an OAuth2 access token.
 
+[Configuration](#configuration) · [Usage](#usage) · [Troubleshooting](#troubleshooting) · [Development and tests](CONTRIBUTING.md)
+
 
 ## Features
 
@@ -54,7 +56,7 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 
 | Module | Version used |
 |---|---|
-| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | v0.1.0-beta.4 |
+| [`idaas-go-core-sdk`](https://github.com/cloud-idaas/idaas-go-core-sdk) | Selected for each plugin release; see [go.mod](go.mod) |
 | [`darabonba-openapi/v2`](https://github.com/alibabacloud-go/darabonba-openapi) | v2.1.16 |
 | [`tea`](https://github.com/alibabacloud-go/tea) | v1.4.0 |
 | [`credentials-go`](https://github.com/aliyun/credentials-go) | v1.4.13 |
@@ -64,6 +66,12 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 ```bash
 go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 ```
+
+This checkout uses published Core `v0.1.1-beta.1` with shared plugin transport support: warmup and
+refresh reuse the resolved route and connection pool. For an older Core pairing,
+see the [compatibility notes](CHANGELOG.md#core-compatibility). To test future
+unreleased Core changes, follow
+[Testing with an unreleased Core](CONTRIBUTING.md#testing-with-an-unreleased-core).
 
 ## Configuration
 
@@ -100,8 +108,8 @@ Create `~/.cloud_idaas/client-config.json`:
 | clientId | Yes | IDaaS application ID by default. Use the OAuth client ID when supplying an application ID resolver |
 | scope | Yes | One or more `audience\|scopeValue` pairs for a single audience. Maximum 4096 bytes and 100 pairs before deduplication |
 | openApiEndpoint | Yes | Official EIAM endpoint (`eiam.<region>.aliyuncs.com` or `eiam-vpc.<region>.aliyuncs.com`), plus the explicitly configured Hangzhou preproduction host `eiam-pre.cn-hangzhou.aliyuncs.com`. A bare host is accepted and normalized to `https://` at runtime; an explicit scheme must be `https` |
-| identityType | Yes | Must be `CLIENT` |
-| authnMethod | Yes | Must be `PLUGIN` (the Go Core SDK enum value, case-insensitive) |
+| identityType | No | Defaults to `CLIENT`; this plugin supports only `CLIENT` |
+| authnMethod | Yes | Must be `plugin` (the Go Core SDK enum value, case-insensitive; `PLUGIN` is also accepted) |
 | pluginName | Yes | Must be `alibabacloudPluginCredentialProvider` |
 
 ### Core SDK shared fields
@@ -115,9 +123,42 @@ Create `~/.cloud_idaas/client-config.json`:
 |---|---:|---|---|
 | httpConfiguration.connectTimeout | 5000 | 2000–60000 ms | TCP connection timeout |
 | httpConfiguration.readTimeout | 10000 | 2000–60000 ms | HTTP read timeout |
+| httpConfiguration.useHttpsProxy / httpsProxy | unset | boolean / URL | Explicit HTTPS proxy settings (takes precedence over environment variables) |
 
 Timeouts are in milliseconds. `0` inherits the default; out-of-range values are
 rejected at startup.
+
+### Proxy routing
+
+Environment proxy routing is disabled by default. To use an environment proxy,
+omit explicit proxy settings in the configuration file and set both variables
+before initializing Core:
+
+```bash
+export IDAAS_USE_HTTPS_PROXY=true
+export HTTPS_PROXY='http://127.0.0.1:3128'
+```
+
+Replace the address with your reachable HTTP(S) proxy. `HTTPS_PROXY` alone does
+not enable proxy routing. If requests still connect directly, check the enable
+switch and any explicit `useHttpsProxy: false` setting first.
+
+With Core's default HTTP client, the default plugin borrows the Core transport
+during warmup and refresh, reusing its frozen proxy route and connection pool.
+File-based `useHttpsProxy: false` selects direct routing even when an environment
+proxy is configured. Core owns this transport and closes idle connections on
+`factory.Reset()`.
+
+If a custom HTTP client is injected into Core, the plugin uses a separate
+Core-managed transport with the client's proxy snapshot. Without a snapshot,
+the plugin uses direct routing.
+
+To supply a separate caller-owned EIAM client, call
+`NewCredentialProvider().WithHTTPClient(client)`, then replace the default
+`alibabacloud.PluginName` registration before initializing Core. The caller owns
+the injected client and its timeout and proxy settings. The client must support
+concurrent requests, honor request contexts, and implement
+`RequireVerifiedTLS() error`.
 
 ### Distinct OAuth client and EIAM application IDs
 
@@ -130,15 +171,6 @@ The resolver must support concurrent calls and honor its context. Core can
 reuse a cached token without calling the resolver, so keep each mapping stable
 for the lifetime of the process. Restart the application to apply a new mapping.
 
-## Core alignment compatibility
-
-This version uses the published Core SDK `v0.1.0-beta.4`. `GetIDaaSCredential`,
-`GetIDaaSCredentialWithContext` and `GetIDaaSCredentialWithConfig` keep the
-standard `(*credential.IDaaSTokenResponse, error)` signatures. Consumers of the
-earlier plugin contract should upgrade Core and the plugin together.
-
-`ExpiresAt == nil` means absent; Core derives the deadline from invocation start plus `ExpiresIn`. An explicit zero, negative or expired timestamp is invalid. Custom wrappers must return their embedded standard response explicitly. Core's generic credential-provider interfaces remain unchanged.
-
 ## Usage
 
 Import the plugin for its registration side effect:
@@ -150,22 +182,15 @@ import (
     "fmt"
     "log"
 
-    "github.com/cloud-idaas/idaas-go-core-sdk/config"
     "github.com/cloud-idaas/idaas-go-core-sdk/factory"
     _ "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin"
 )
 
 func main() {
-    cfg, err := config.NewConfigReader().LoadWithPriority(
-        "~/.cloud_idaas/client-config.json",
-    )
-    if err != nil {
+    if err := factory.Init("~/.cloud_idaas/client-config.json"); err != nil {
         log.Fatal(err)
     }
-
-    if err := factory.InitWithConfig(cfg); err != nil {
-        log.Fatal(err)
-    }
+    defer factory.Reset()
 
     provider, err := factory.GetIDaaSCredentialProvider()
     if err != nil {
@@ -189,13 +214,18 @@ go run ./samples/plugin_authentication.go \
   -config ~/.cloud_idaas/client-config.json
 ```
 
+The default mode uses Core's shared transport. Add `-reuse-eiam-transport` to
+try the caller-owned EIAM client path instead. That mode resolves proxy routing
+once and supplies the same route to Core and EIAM; the sample closes the injected
+client's idle connections after resetting Core.
+
 ## Troubleshooting
 
 ### Configuration errors
 
 | Error code | Cause |
 |---|---|
-| `IDaaSCredentialProviderFactoryNotInit` | Factory is uninitialized. Call `factory.InitWithConfig(cfg)` first |
+| `IDaaSCredentialProviderFactoryNotInit` | Factory is uninitialized. Load the configuration with `factory.Init(path)` first |
 | `IDaaSInstanceIdNotFound` | `idaasInstanceId` is empty |
 | `ClientIdNotFound` | `clientId` is empty |
 | `ApplicationIdResolutionError` | The configured application ID resolver failed or returned a blank value |
@@ -203,6 +233,7 @@ go run ./samples/plugin_authentication.go \
 | `AlibabaCloudTlsVerificationRequired` | TLS certificate verification is required. Remove `httpConfiguration.unsafeIgnoreSslCert` or set it to `false` |
 | `ConnectTimeoutNotValid` | `connectTimeout` is outside 2000–60000 ms |
 | `ReadTimeoutNotValid` | `readTimeout` is outside 2000–60000 ms |
+| `InvalidProxyConfiguration` | The environment enable switch is not `true`/`false`, or the selected proxy URL is invalid; check `IDAAS_USE_HTTPS_PROXY` and the file or environment proxy address |
 | `InvalidScope` | Scope is empty, exceeds 4096 bytes, contains more than 100 pairs before deduplication, or contains a malformed `audience\|scopeValue` pair |
 | `MultipleAudienceNotSupported` | Scope items reference more than one audience |
 | `UnsafeSDKDebugConfiguration` | `DEBUG` contains `dara`, `tea` or `credential`, which enable unsafe upstream logging; remove these flags before starting the process |
@@ -215,6 +246,7 @@ go run ./samples/plugin_authentication.go \
 | `EIAMClientError` | EIAM OpenAPI client creation failed |
 | `GenerateOAuthTokenError` | The EIAM `GenerateOauthToken` API call failed |
 | `InvalidTokenResponse` | EIAM returned an incomplete, empty, or expired token |
+| `ProxyError` | Connection to the selected proxy failed; check its address and listener. The request does not fall back to a direct connection |
 
 When the EIAM API returns an HTTP error, it is classified as follows:
 
@@ -232,17 +264,11 @@ timeout. Core manages token caching and refresh.
 
 ## Development
 
-```bash
-gofmt -w .
-go vet ./...
-go test -race -cover ./...
-```
-
-Integration tests against the real EIAM API: see
-[INTEGRATION_TEST.md](INTEGRATION_TEST.md).
-
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), and
-[CHANGELOG.md](CHANGELOG.md).
+See [Contributing](CONTRIBUTING.md) for builds, static checks and unit tests
+against published Core. For real EIAM setup and execution,
+see [integration testing](INTEGRATION_TEST.md). See the [release procedure](RELEASE.md)
+for dependency ordering and artifact verification, and the [changelog](CHANGELOG.md)
+for upgrade changes.
 
 ## Support and feedback
 

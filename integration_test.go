@@ -26,12 +26,13 @@ import (
 	"github.com/alibabacloud-go/tea/dara"
 	"github.com/aliyun/credentials-go/credentials"
 	"github.com/cloud-idaas/idaas-go-core-sdk/config"
+	"github.com/cloud-idaas/idaas-go-core-sdk/enums"
 	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
 	"github.com/cloud-idaas/idaas-go-core-sdk/factory"
 )
 
 // loadConfig 加载配置文件（使用 SDK 的 ConfigReader，会自动处理大小写归一化）
-func loadConfig(t *testing.T) *config.IDaaSClientConfig {
+func loadConfig(t *testing.T) (*config.IDaaSClientConfig, *config.ProxyConfiguration) {
 	t.Helper()
 
 	configPath := os.Getenv("IDAAS_CONFIG_FILE")
@@ -41,7 +42,7 @@ func loadConfig(t *testing.T) *config.IDaaSClientConfig {
 	}
 
 	// 使用 SDK 的 ConfigReader 加载配置，会触发 UnmarshalJSON 的大小写归一化
-	cfg, err := config.NewConfigReader().LoadFromFile(configPath)
+	cfg, proxy, err := config.NewConfigReader().LoadFromFileWithProxy(configPath)
 	if err != nil {
 		if explicitConfig {
 			t.Fatal("指定的集成测试配置加载失败，请检查配置路径和内容")
@@ -49,7 +50,22 @@ func loadConfig(t *testing.T) *config.IDaaSClientConfig {
 		t.Skip("默认集成测试配置加载失败。可设置 IDAAS_CONFIG_FILE 指定路径")
 	}
 
-	return cfg
+	return cfg, proxy
+}
+
+func validateIntegrationPluginConfig(cfg *config.IDaaSClientConfig) error {
+	if cfg == nil || cfg.AuthnConfiguration == nil {
+		return errors.New("EIAM integration requires plugin authentication configuration")
+	}
+	authn := cfg.AuthnConfiguration
+	// Core defaults an omitted identityType to CLIENT during initialization.
+	if authn.IdentityType != "" && authn.IdentityType != enums.AuthenticationIdentityClient {
+		return errors.New("EIAM integration requires CLIENT identityType")
+	}
+	if authn.AuthnMethod != enums.TokenAuthnMethodPlugin || authn.PluginName != PluginName {
+		return errors.New("EIAM integration requires PLUGIN authentication with alibabacloudPluginCredentialProvider")
+	}
+	return nil
 }
 
 // TestIntegration_GetIDaaSCredential_RealAPI 集成测试：调用真实的阿里云 EIAM API
@@ -60,22 +76,28 @@ func TestIntegration_GetIDaaSCredential_RealAPI(t *testing.T) {
 	}
 
 	// 加载配置文件
-	cfg := loadConfig(t)
-
-	// 初始化 factory
-	err := factory.GetInstance().Initialize(cfg)
-	if err != nil {
-		t.Fatalf("Initialize() 失败: %v", err)
+	cfg, proxy := loadConfig(t)
+	if err := validateIntegrationPluginConfig(cfg); err != nil {
+		t.Fatal(err)
 	}
 
-	// 创建 provider 并调用真实 API
-	provider := NewCredentialProvider()
-
-	t.Log("正在调用 EIAM API 获取令牌")
-
-	cred, err := provider.GetIDaaSCredential(cfg.Scope)
+	// 初始化 factory
+	factory.Reset()
+	t.Cleanup(factory.Reset)
+	err := factory.InitWithConfigAndProxy(cfg, proxy)
 	if err != nil {
-		t.Fatalf("GetIDaaSCredential() 失败: %v", err)
+		t.Fatalf("InitWithConfigAndProxy() 失败: %v", err)
+	}
+
+	// 读取默认插件预热得到的凭证，沿用正式接入路径。
+	provider, err := factory.GetIDaaSCredentialProvider()
+	if err != nil {
+		t.Fatalf("GetIDaaSCredentialProvider() 失败: %v", err)
+	}
+
+	cred, err := provider.GetCredential()
+	if err != nil {
+		t.Fatalf("GetCredential() 失败: %v", err)
 	}
 
 	// 验证返回的凭证
@@ -106,7 +128,7 @@ func TestIntegration_GetIDaaSCredential_RealAPI(t *testing.T) {
 
 // TestIntegration_GetIDaaSCredential_InvalidCredentials 集成测试：使用无效凭证
 func TestIntegration_GetIDaaSCredential_InvalidCredentials(t *testing.T) {
-	cfg := loadConfig(t)
+	cfg, proxy := loadConfig(t)
 	provider := NewCredentialProvider()
 	provider.newCredential = func() (credentials.Credential, error) {
 		return credentials.NewCredential(&credentials.Config{
@@ -116,7 +138,7 @@ func TestIntegration_GetIDaaSCredential_InvalidCredentials(t *testing.T) {
 		})
 	}
 
-	_, err := provider.GetIDaaSCredentialWithConfig(context.Background(), cfg.Scope, cfg)
+	_, err := provider.getIDaaSCredentialWithProxy(context.Background(), cfg.Scope, cfg, proxy)
 	var clientErr *sdkerrors.ClientError
 	if !errors.As(err, &clientErr) {
 		t.Fatalf("期望 EIAM 返回无效访问密钥的客户端错误，实际为 %v", err)

@@ -65,7 +65,7 @@ func TestTranslateSDKError(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := translateSDKError(test.input)
+			got := translateSDKError(test.input, "")
 			if stderrors.Unwrap(got) != nil {
 				t.Fatal("translated error retains an unsafe upstream cause")
 			}
@@ -119,7 +119,7 @@ func TestTranslateSDKErrorKeepsSafeDiagnosticsOnly(t *testing.T) {
 				if teaError {
 					upstream = &tea.SDKError{Code: dara.String(test.code), StatusCode: dara.Int(403), Data: dara.String(test.data), Message: dara.String("synthetic-secret")}
 				}
-				got := translateSDKError(upstream)
+				got := translateSDKError(upstream, "")
 				var typed *sdkerrors.ClientError
 				if !stderrors.As(got, &typed) || typed.ErrorCode() != test.wantCode || typed.RequestId() != test.wantID || stderrors.Unwrap(got) != nil {
 					t.Fatal("unsafe or missing diagnostic fields")
@@ -132,12 +132,12 @@ func TestTranslateSDKErrorKeepsSafeDiagnosticsOnly(t *testing.T) {
 			}
 		})
 	}
-	if translateSDKError(nil) != nil {
+	if translateSDKError(nil, "") != nil {
 		t.Fatal("nil input produced an error")
 	}
 	for _, sentinel := range []error{context.Canceled, context.DeadlineExceeded} {
 		wrapped := fmt.Errorf("synthetic-secret: %w", sentinel)
-		if translateSDKError(wrapped) != sentinel || safeErrorCause(wrapped) != sentinel {
+		if translateSDKError(wrapped, "") != sentinel || safeErrorCause(wrapped) != sentinel {
 			t.Fatal("safe context identity was not preserved")
 		}
 	}
@@ -145,7 +145,7 @@ func TestTranslateSDKErrorKeepsSafeDiagnosticsOnly(t *testing.T) {
 
 func TestTranslateCredentialErrorPreservesClassificationAndRedactsCause(t *testing.T) {
 	input := sdkerrors.NewCredentialError("unsafe-code", "synthetic-secret", stderrors.New("synthetic-secret"))
-	err := translateSDKError(fmt.Errorf("synthetic-secret: %w", input))
+	err := translateSDKError(fmt.Errorf("synthetic-secret: %w", input), "")
 	var got *sdkerrors.CredentialError
 	if !stderrors.As(err, &got) || got.ErrorCode() != "AlibabaCloudCredentialError" || stderrors.Unwrap(err) != nil {
 		t.Fatal("credential error classification or safe cause policy lost")

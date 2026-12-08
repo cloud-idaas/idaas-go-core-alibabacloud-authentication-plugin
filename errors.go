@@ -34,9 +34,25 @@ const (
 	errCodeApplicationID           = "ApplicationIdResolutionError"
 )
 
-func translateSDKError(err error) error {
+func translateSDKError(err error, responseRequestID string) error {
 	if err == nil {
 		return nil
+	}
+	var cfgErr *sdkerrors.ConfigError
+	if stderrors.As(err, &cfgErr) && cfgErr != nil {
+		code := safeDiagnosticValue(cfgErr.ErrorCode())
+		if code == "" {
+			code = "InvalidConfiguration"
+		}
+		return sdkerrors.NewConfigError(code, "EIAM GenerateOauthToken request failed", safeErrorCause(err)).WithRequestId(safeDiagnosticValue(cfgErr.RequestId()))
+	}
+	var httpErr *sdkerrors.HttpError
+	if stderrors.As(err, &httpErr) && httpErr != nil {
+		code := safeDiagnosticValue(httpErr.ErrorCode())
+		if code == "" {
+			code = errCodeGenerateOAuthToken
+		}
+		return sdkerrors.NewHttpError(code, "EIAM GenerateOauthToken request failed", httpErr.StatusCode, safeErrorCause(err)).WithRequestId(safeDiagnosticValue(httpErr.RequestId()))
 	}
 	if cause := safeErrorCause(err); cause != nil {
 		return cause
@@ -75,6 +91,9 @@ func translateSDKError(err error) error {
 		code = errCodeGenerateOAuthToken
 	}
 	requestID := sdkErrorRequestID(data)
+	if requestID == "" {
+		requestID = responseRequestID
+	}
 	// Upstream messages and causes may contain credentials or response bodies.
 	// Keep only bounded diagnostic fields and the public error classification.
 	if statusCode >= 500 {
