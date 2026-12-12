@@ -25,17 +25,20 @@ import (
 	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
 	"github.com/cloud-idaas/idaas-go-core-sdk/enums"
 	sdkhttp "github.com/cloud-idaas/idaas-go-core-sdk/http"
+	"github.com/cloud-idaas/idaas-go-core-sdk/retry"
 )
 
 // Reuse Core request-local phase deadlines on the official SDK's actual wire path.
 type coreHTTPBridge struct {
-	ctx               context.Context
-	client            sdkhttp.HttpClient
-	responseRequestID string
+	ctx                   context.Context
+	client                sdkhttp.HttpClient
+	responseRequestID     string
+	responseRetryMetadata retry.Metadata
 }
 
 func (c *coreHTTPBridge) Call(request *http.Request, _ *http.Transport) (*http.Response, error) {
 	c.responseRequestID = ""
+	c.responseRetryMetadata = retry.Metadata{}
 	headers := make(map[string]string, len(request.Header))
 	for key, values := range request.Header {
 		// The official SDK writes some lowercase keys directly. Header.Get
@@ -63,14 +66,17 @@ func (c *coreHTTPBridge) Call(request *http.Request, _ *http.Transport) (*http.R
 		}
 		body = string(data)
 	}
-	response, err := c.client.ExecuteContext(c.ctx, &domain.HttpRequest{Method: enums.HttpMethod(request.Method), URL: request.URL.String(), Headers: headers, Body: body})
+	response, metadata, err := sdkhttp.ExecuteContextWithRetryMetadata(c.client, c.ctx, &domain.HttpRequest{Method: enums.HttpMethod(request.Method), URL: request.URL.String(), Headers: headers, Body: body})
+	// The official runtime rebuilds response errors without response headers.
+	// Keep only this call's immutable snapshot across that conversion.
+	c.responseRetryMetadata = metadata
 	if err != nil {
 		return nil, err
 	}
 	if response.StatusCode >= http.StatusBadRequest {
 		// The OpenAPI runtime does not include these headers in its error.
-		metadata := domain.HttpResponse{Headers: response.Headers}
-		c.responseRequestID = metadata.RequestIdMatching(func(value string) bool {
+		diagnostics := domain.HttpResponse{Headers: response.Headers}
+		c.responseRequestID = diagnostics.RequestIdMatching(func(value string) bool {
 			return safeDiagnosticValue(value) != ""
 		}, "X-Acs-Request-Id")
 	}

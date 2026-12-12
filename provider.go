@@ -329,7 +329,7 @@ func (p *CredentialProvider) getIDaaSCredential(ctx context.Context, scope strin
 		return nil, ctxErr
 	}
 	if err != nil {
-		return nil, translateSDKError(err, bridge.responseRequestID)
+		return nil, sdkerrors.WithRetryMetadata(translateSDKError(err, bridge.responseRequestID), bridge.responseRetryMetadata)
 	}
 	return mapTokenResponse(response, requestedAt, now())
 }

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Preserve receive-time `Retry-After` snapshots from EIAM HTTP error responses through the official OpenAPI runtime.
+
 - Preserve file proxy settings in the documented initialization example and runnable sample by using `factory.Init(path)`.
 - Preserve file proxy settings in both real-API integration tests. The positive case uses the default registered plugin through Core; the invalid-credential case passes the same file proxy settings directly to its provider.
 - Require TLS certificate verification for EIAM token requests. Remove `httpConfiguration.unsafeIgnoreSslCert` or set it to `false` before upgrading.
