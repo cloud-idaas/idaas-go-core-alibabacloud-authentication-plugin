@@ -67,7 +67,7 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 ```
 
-This checkout uses published Core `v0.1.1-beta.1` with shared plugin transport support: warmup and
+This checkout uses published Core `v0.1.2-beta.0` with shared plugin transport support: warmup and
 refresh reuse the resolved route and connection pool. For an older Core pairing,
 see the [compatibility notes](CHANGELOG.md#core-compatibility). To test future
 unreleased Core changes, follow

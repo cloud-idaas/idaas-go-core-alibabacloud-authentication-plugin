@@ -94,7 +94,7 @@ go test -count=1 -v -tags=integration -run TestIntegration
 
 正向用例保留文件中的独立代理设置，将客户端和代理配置一并用于 Core 初始化，
 再读取默认注册插件预热得到的凭证。无效凭据用例直接将同一份客户端和代理设置
-传给其 Provider。当前依赖的已发布 Core `v0.1.1-beta.1` 支持默认共享传输，
+传给其 Provider。当前依赖的已发布 Core `v0.1.2-beta.0` 支持默认共享传输，
 可运行[发布版 Core 测试](CONTRIBUTING.md#testing-with-the-published-core)。
 旧版 Core 配套存在[兼容性说明](CHANGELOG.md#core-compatibility)中的路由限制。
 
@@ -155,7 +155,7 @@ GOWORK=off go test -count=1 -race -tags=integration -run '^TestIntegration' .
 
 ### 默认共享传输
 
-使用已发布 Core `v0.1.1-beta.1` 时，在插件目录关闭 workspace 替换，
+使用已发布 Core `v0.1.2-beta.0` 时，在插件目录关闭 workspace 替换，
 设置前置条件中的云凭据环境变量，并显式指定真实测试配置：
 
 ```sh
@@ -202,7 +202,7 @@ IDAAS_IT_PROXY_LIVE=on IDAAS_CONFIG_FILE=/path/to/case.json \
 程序显式关闭代理的变体使用 `IDAAS_IT_PROGRAM_FALSE=true`。
 这些开关只用于测试驱动，不是 SDK 产品配置。
 
-Core `v0.1.1-beta.1` 中，JSON `useHttpsProxy: false` 与程序显式 false 都选择直连。
+Core `v0.1.2-beta.0` 中，JSON `useHttpsProxy: false` 与程序显式 false 都选择直连。
 与“文件 false 回退环境代理”的 Python 基线对比时，应记录契约差异，
 不要将 Go 的直连结果写成符合该基线的 PASS。
 本测试使用强制刷新，不代表自然定时刷新或六小时长稳已通过。

@@ -28,16 +28,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Upgrade the Core SDK dependency to the published `v0.1.1-beta.1`.
+- Use published Core `v0.1.2-beta.0` for coordinated credential refresh and bounded retry diagnostics.
+
+- Upgrade the Core SDK dependency to the published `v0.1.2-beta.0`.
 
 ### Core compatibility
 
-The release pairing uses Core `v0.1.1-beta.1` with shared plugin transport support. With
+The release pairing uses Core `v0.1.2-beta.0` with shared plugin transport support. With
 Core's default HTTP client, the default plugin uses the same resolved route and
 connection pool for warmup and refresh. File-based `useHttpsProxy: false`
 overrides environment proxy settings. A client supplied through `WithHTTPClient`
 still takes precedence. The current checkout's `go.mod` selects the published
-`v0.1.1-beta.1`; verify that pairing as described in
+`v0.1.2-beta.0`; verify that pairing as described in
 [the release procedure](RELEASE.md#prepare-the-release).
 
 Core `v0.1.1-beta.0` uses the client-only callback. The plugin's first warmup

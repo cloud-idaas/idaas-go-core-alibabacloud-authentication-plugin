@@ -98,7 +98,7 @@ The script selects configuration in this order: command-line argument, `IDAAS_CO
 The successful case retains the file's separate proxy settings and initializes
 Core with them, then reads the default registered plugin's warmed credential.
 The invalid-credential case passes the same client and proxy settings directly
-to its provider. The selected published Core `v0.1.1-beta.1` supports the default
+to its provider. The selected published Core `v0.1.2-beta.0` supports the default
 shared transport; run the
 [published Core checks](CONTRIBUTING.md#testing-with-the-published-core).
 Older Core pairings have the routing limitations described in the
@@ -164,7 +164,7 @@ environments. Local proxy and connection-pool regressions are covered by
 
 ### Default shared transport
 
-With published Core `v0.1.1-beta.1`, run from the plugin directory with workspace
+With published Core `v0.1.2-beta.0`, run from the plugin directory with workspace
 overrides disabled. Set the cloud credential variables from the prerequisites
 and select the live configuration explicitly:
 
@@ -219,7 +219,7 @@ remains uninitialized. Use `IDAAS_IT_PROGRAM_FALSE=true` for the programmatic
 explicit-disable variant. These switches belong to the test driver, not SDK
 configuration.
 
-In Core `v0.1.1-beta.1`, JSON and programmatic `useHttpsProxy: false` both select
+In Core `v0.1.2-beta.0`, JSON and programmatic `useHttpsProxy: false` both select
 direct routing. If comparing against a Python baseline that falls back to an
 environment proxy for file-based false, record the contract difference rather
 than marking Go direct routing as a pass against that baseline. This test forces

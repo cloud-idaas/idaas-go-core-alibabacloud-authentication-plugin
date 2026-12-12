@@ -34,7 +34,8 @@ const (
 	errCodeApplicationID           = "ApplicationIdResolutionError"
 )
 
-func translateSDKError(err error, responseRequestID string) error {
+func translateSDKError(err error, responseRequestID string) (result error) {
+	defer func() { result = sdkerrors.CopyRetryMetadata(result, err) }()
 	if err == nil {
 		return nil
 	}

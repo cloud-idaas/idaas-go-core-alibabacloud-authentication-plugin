@@ -59,7 +59,7 @@ EIAM `GenerateOauthToken`，请求签名由官方 OpenAPI 运行库处理。
 go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 ```
 
-当前检出依赖已发布的 Core `v0.1.1-beta.1`：预热和刷新复用已解析的路由及连接池。
+当前检出依赖已发布的 Core `v0.1.2-beta.0`：预热和刷新复用已解析的路由及连接池。
 旧版 Core 配套行为见[兼容性说明](CHANGELOG.md#core-compatibility)。
 验证后续尚未发布的 Core 改动，见[未发布 Core 联验](CONTRIBUTING.md#testing-with-an-unreleased-core)。
 

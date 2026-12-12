@@ -6,7 +6,7 @@ require (
 	github.com/alibabacloud-go/darabonba-openapi/v2 v2.1.16
 	github.com/alibabacloud-go/tea v1.4.0
 	github.com/aliyun/credentials-go v1.4.13
-	github.com/cloud-idaas/idaas-go-core-sdk v0.1.1-beta.1
+	github.com/cloud-idaas/idaas-go-core-sdk v0.1.2-beta.0
 )
 
 require (

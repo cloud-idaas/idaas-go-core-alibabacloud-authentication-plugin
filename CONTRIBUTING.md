@@ -36,7 +36,7 @@ GOWORK=off go test -mod=readonly -race -count=1 -tags=core_transport_integration
 Check the resolved Core version against the release's `go.mod` and record it
 with the test results. The suite covers proxy routing during warmup and refresh
 as well as caller-owned HTTP transport reuse. The current checkout selects
-`v0.1.1-beta.1`, including default shared plugin transport support. Older
+`v0.1.2-beta.0`, including default shared plugin transport support. Older
 pairings are described in [Core compatibility](CHANGELOG.md#core-compatibility).
 
 ## Testing with an unreleased Core
