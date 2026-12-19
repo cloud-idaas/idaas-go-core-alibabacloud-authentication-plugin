@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Target version **`v0.1.3-beta.0`**.
+
+### Error handling and migration
+
+- Preserve bounded `GenerateOauthToken` error codes and request IDs through the OpenAPI runtime, including `X-IDaaS-Request-Id`. Treat POP HTTP 200 with `code=401` and no `TokenResponse` as a 401 client failure.
+- Migrate `GenerateOAuthTokenError` checks to `Classify(err)` from the Core `errors` package. HTTP 400 `Throttling.User` remains a client error but qualifies for warmup retries. HTTP 500 `UnauthorizedOperation` remains a server error and fails immediately.
+- Budget for up to three retries during Core `factory.Init` warmup on throttling or transient failures. Do not add retries to the injected transport. Ordinary renewal failures follow Core cooldown and retain valid tokens subject to `failureMode`.
+
+### User-Agent
+
+- Standardize User-Agent with the initiating SDK first, independent package versions, runtime and OS details, and a 512-byte header budget.
+- Use Core `v0.1.3-beta.0` for the shared User-Agent configuration and header format.
+- Sanitize diagnostic labels and fall back safely for invalid overrides; keep shared Core token requests isolated from downstream components.
+- Send the IDaaS User-Agent without the official Alibaba Cloud client prefix.
+
 ### Added
 
 - Support a caller-owned HTTP client for EIAM token requests through `WithHTTPClient`.
@@ -28,20 +43,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Compile integration tests in both Go CI matrix entries without running real API calls.
 - Verify the EIAM authentication error in the invalid-credential integration test independently of factory initialization.
 
-### Changed
-
-- Use published Core `v0.1.2-beta.0` for coordinated credential refresh and bounded retry diagnostics.
-
-- Upgrade the Core SDK dependency to the published `v0.1.2-beta.0`.
-
 ### Core compatibility
 
-The release pairing uses Core `v0.1.2-beta.0` with shared plugin transport support. With
+The release targets Core `v0.1.3-beta.0` with shared plugin transport support. With
 Core's default HTTP client, the default plugin uses the same resolved route and
 connection pool for warmup and refresh. File-based `useHttpsProxy: false`
 overrides environment proxy settings. A client supplied through `WithHTTPClient`
-still takes precedence. The current checkout's `go.mod` selects the published
-`v0.1.2-beta.0`; verify that pairing as described in
+still takes precedence. Verify this pairing as described in
 [the release procedure](RELEASE.md#prepare-the-release).
 
 Core `v0.1.1-beta.0` uses the client-only callback. The plugin's first warmup

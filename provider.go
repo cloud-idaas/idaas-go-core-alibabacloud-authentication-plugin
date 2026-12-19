@@ -268,18 +268,8 @@ func (p *CredentialProvider) getIDaaSCredential(ctx context.Context, scope strin
 		return nil, newCloudCredentialError(err)
 	}
 
-	ua, err := sdkhttp.BuildUserAgentWithConfiguration(cfg.HttpConfiguration)
+	ua, err := sdkhttp.BuildUserAgentWithModule(cfg.HttpConfiguration, pluginModulePath, resolvePluginVersion())
 	if err != nil {
-		return nil, err
-	}
-	ua += " idaas-go-core-alibabacloud-authentication-plugin/" + resolvePluginVersion()
-	if extra := os.Getenv("ALIBABA_CLOUD_USER_AGENT"); extra != "" {
-		if err := config.ValidateUserAgentConfiguration(&config.HttpConfiguration{UserAgentApplicationName: extra}); err != nil {
-			return nil, err
-		}
-		ua += " " + extra
-	}
-	if err := config.ValidateUserAgentValue(ua); err != nil {
 		return nil, err
 	}
 	if transport == nil {
@@ -290,13 +280,17 @@ func (p *CredentialProvider) getIDaaSCredential(ctx context.Context, scope strin
 		defer owned.CloseIdleConnections()
 		transport = owned
 	}
-	bridge := &coreHTTPBridge{ctx: ctx, client: transport}
+	bridge := &coreHTTPBridge{ctx: ctx, client: transport, defaultUserAgent: ua}
 	clientConfig := &openapi.Config{
-		UserAgent:  dara.String(ua),
 		HttpClient: bridge,
 		Credential: &contextCloudCredential{Credential: cloudCredential, ctx: ctx},
 		Endpoint:   dara.String(endpoint),
 		Protocol:   dara.String("HTTPS"),
+		GlobalParameters: &openapi.GlobalParameters{
+			Headers: map[string]*string{
+				"user-agent": dara.String(ua),
+			},
+		},
 	}
 	runtime := &dara.RuntimeOptions{}
 	if cfg.HttpConfiguration != nil {
@@ -328,8 +322,11 @@ func (p *CredentialProvider) getIDaaSCredential(ctx context.Context, scope strin
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
+	if bridge.responseFailure != nil {
+		return nil, sdkerrors.WithRetryMetadata(bridge.responseFailure, bridge.responseRetryMetadata)
+	}
 	if err != nil {
-		return nil, sdkerrors.WithRetryMetadata(translateSDKError(err, bridge.responseRequestID), bridge.responseRetryMetadata)
+		return nil, sdkerrors.WithRetryMetadata(translateSDKError(err, ""), bridge.responseRetryMetadata)
 	}
 	return mapTokenResponse(response, requestedAt, now())
 }

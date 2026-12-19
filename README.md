@@ -67,7 +67,7 @@ this plugin obtains the Alibaba Cloud credential and calls EIAM
 go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 ```
 
-This checkout uses published Core `v0.1.2-beta.0` with shared plugin transport support: warmup and
+This checkout targets Core `v0.1.3-beta.0` with shared plugin transport support: warmup and
 refresh reuse the resolved route and connection pool. For an older Core pairing,
 see the [compatibility notes](CHANGELOG.md#core-compatibility). To test future
 unreleased Core changes, follow
@@ -244,7 +244,7 @@ client's idle connections after resetting Core.
 |---|---|
 | `AlibabaCloudCredentialError` | The Alibaba Cloud default credential chain could not find a credential |
 | `EIAMClientError` | EIAM OpenAPI client creation failed |
-| `GenerateOAuthTokenError` | The EIAM `GenerateOauthToken` API call failed |
+| `GenerateOAuthTokenError` | The EIAM `GenerateOauthToken` call failed without a usable service code |
 | `InvalidTokenResponse` | EIAM returned an incomplete, empty, or expired token |
 | `ProxyError` | Connection to the selected proxy failed; check its address and listener. The request does not fall back to a direct connection |
 
@@ -261,6 +261,14 @@ Errors retain their category, bounded service error code and structured `Request
 Cancellation stops the caller from waiting for Alibaba Cloud credential
 lookup. A credential source without context support may continue until its own
 timeout. Core manages token caching and refresh.
+
+### Upgrading to `v0.1.3-beta.0`
+
+Import `github.com/cloud-idaas/idaas-go-core-sdk/errors` as `coreerrors`. Replace checks for the fallback `GenerateOAuthTokenError` with `Kind`, `StatusCode`, `ErrorCode` and `RequestId` from `coreerrors.Classify(err)`. Before the OpenAPI runtime processes the response, the plugin captures bounded service codes, request IDs from the body or headers such as `X-IDaaS-Request-Id`, and `Retry-After`. POP HTTP 200 with `code=401` and no `TokenResponse` is a 401 authentication failure.
+
+- HTTP 400 `Throttling.User` remains a `ClientError` and `coreerrors.IsThrottling(err)` returns `true`. HTTP 500 `UnauthorizedOperation` remains a `ServerError` and `coreerrors.IsRetryable(err)` returns `false`.
+- Core `factory.Init` retries warmup up to three times for throttling or transient failures only. Each retry logs a sanitized warning. Local waits are 250–500, 500–1000 and 1000–2000 ms. A valid `Retry-After` can extend a wait to 5 s. A longer delay stops retries. Final failure returns an error and leaves the factory uninitialized. Disable extra retries in transports supplied via `WithHTTPClient`.
+- Ordinary renewal failures retain the valid token and start cooldown without warmup retries. Both modes may serve it after a failed prefetch. From `stale` onward, only `LENIENT` may fall back during cooldown or on failure. `STRICT` returns an error. Expired tokens are never returned.
 
 ## Development
 

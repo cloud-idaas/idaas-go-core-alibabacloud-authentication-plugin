@@ -104,7 +104,17 @@ func TestOfficialSDKWireUserAgentAndSnapshot(t *testing.T) {
 			ua = v
 		}
 	}
-	for _, part := range []string{"AlibabaCloud (", "idaas-go-core-sdk/", "idaas-go-core-alibabacloud-authentication-plugin/", "hostname/alias", "app/service", "deployment/test", "caller-agent/1", "go/"} {
+	wantPrefix := "idaas-go-core-alibabacloud-authentication-plugin/" + resolvePluginVersion() + " idaas-go-core-sdk/"
+	if !strings.HasPrefix(ua, wantPrefix) {
+		t.Errorf("expected prefix %q, got %q", wantPrefix, ua)
+	}
+	if strings.Contains(ua, "AlibabaCloud") || strings.Contains(ua, "TeaDSL") {
+		t.Errorf("official client prefix must be removed, got %q", ua)
+	}
+	if strings.Contains(ua, "caller-agent/1") {
+		t.Errorf("ALIBABA_CLOUD_USER_AGENT must be ignored, got %q", ua)
+	}
+	for _, part := range []string{"idaas-go-core-sdk/", "idaas-go-core-alibabacloud-authentication-plugin/", "Go/", "OS(", "hostname/alias", "app/service", "deployment/test"} {
 		if !strings.Contains(ua, part) {
 			t.Errorf("missing %s from %q", part, ua)
 		}
@@ -132,16 +142,17 @@ func TestOfficialSDKWireUserAgentAndSnapshot(t *testing.T) {
 	if _, e = p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", cfg); e == nil {
 		t.Fatal("wire error swallowed")
 	}
+	wire.err = nil
 	t.Setenv("ALIBABA_CLOUD_USER_AGENT", "bad\nheader")
-	if _, e = p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", cfg); e == nil {
-		t.Fatal("invalid env UA accepted")
+	if _, e = p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", cfg); e != nil {
+		t.Fatalf("ALIBABA_CLOUD_USER_AGENT should be ignored without blocking: %v", e)
 	}
 }
 func TestSnapshotValidationAndCancellation(t *testing.T) {
 	p := newCredentialProvider(func() (credentials.Credential, error) { return fakeCloudCredential{}, nil }, func(*openapi.Config) (eiamTokenClient, error) {
 		return &fakeTokenClient{response: tokenResponse(dara.String("token"), dara.Int64(60), dara.String("Bearer"))}, nil
 	}, time.Now)
-	for _, mutate := range []func(*config.IDaaSClientConfig){func(c *config.IDaaSClientConfig) { c.InstanceId = "" }, func(c *config.IDaaSClientConfig) { c.ClientId = "" }, func(c *config.IDaaSClientConfig) { c.OpenApiEndpoint = "" }, func(c *config.IDaaSClientConfig) { c.HttpConfiguration.ReadTimeout = 1 }, func(c *config.IDaaSClientConfig) { c.HttpConfiguration.UserAgentHostname = "bad\r" }} {
+	for _, mutate := range []func(*config.IDaaSClientConfig){func(c *config.IDaaSClientConfig) { c.InstanceId = "" }, func(c *config.IDaaSClientConfig) { c.ClientId = "" }, func(c *config.IDaaSClientConfig) { c.OpenApiEndpoint = "" }, func(c *config.IDaaSClientConfig) { c.HttpConfiguration.ReadTimeout = 1 }} {
 		c := parityConfig()
 		mutate(c)
 		if _, e := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", c); e == nil {
@@ -249,19 +260,66 @@ func TestPluginFinalUserAgentLimits(t *testing.T) {
 	wire := &parityWire{}
 	bridge := &coreHTTPBridge{ctx: context.Background(), client: wire}
 	r, _ := http.NewRequest("POST", "https://eiam.cn-hangzhou.aliyuncs.com", nil)
-	r.Header.Set("User-Agent", strings.Repeat("a", config.MaxUserAgentLength+1))
-	if _, e := bridge.Call(r, nil); e == nil {
-		t.Fatal("actual official SDK UA exceeds limit")
+	r.Header.Set("User-Agent", strings.Repeat("a", maxPluginUserAgentLength+1))
+	resp, e := bridge.Call(r, nil)
+	if e != nil {
+		t.Fatalf("oversized UA should fall back rather than blocking: %v", e)
 	}
-	if wire.request != nil {
-		t.Fatal("oversized header transmitted")
+	resp.Body.Close()
+	if wire.request == nil {
+		t.Fatal("fallback request did not reach wire")
 	}
+	gotUA := wire.request.Headers["User-Agent"]
+	if len(gotUA) > maxPluginUserAgentLength || !strings.HasPrefix(gotUA, "idaas-go-core-alibabacloud-authentication-plugin/") {
+		t.Fatalf("expected bounded fallback UA, got %q", gotUA)
+	}
+
+	paddedWire := &parityWire{}
+	paddedBridge := &coreHTTPBridge{ctx: context.Background(), client: paddedWire}
+	paddedReq, _ := http.NewRequest("POST", "https://eiam.cn-hangzhou.aliyuncs.com", nil)
+	paddedReq.Header.Set("User-Agent", "  "+strings.Repeat("p", maxPluginUserAgentLength)+"  ")
+	paddedResp, paddedErr := paddedBridge.Call(paddedReq, nil)
+	if paddedErr != nil {
+		t.Fatalf("padded valid UA should succeed: %v", paddedErr)
+	}
+	paddedResp.Body.Close()
+	if paddedWire.request == nil || paddedWire.request.Headers["User-Agent"] != strings.Repeat("p", maxPluginUserAgentLength) {
+		t.Fatalf("expected trimmed 512-byte UA to pass, got %v", paddedWire.request)
+	}
+
 	original := pluginVersion
-	pluginVersion = strings.Repeat("v", config.MaxUserAgentLength)
+	pluginVersion = strings.Repeat("v", maxPluginUserAgentLength)
 	t.Cleanup(func() { pluginVersion = original })
-	p := newCredentialProvider(func() (credentials.Credential, error) { return fakeCloudCredential{}, nil }, func(*openapi.Config) (eiamTokenClient, error) { t.Fatal("oversized UA reached SDK"); return nil, nil }, time.Now)
-	if _, e := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig()); e == nil {
-		t.Fatal("plugin suffix bypasses total limit")
+	p := newCredentialProvider(func() (credentials.Credential, error) { return fakeCloudCredential{}, nil }, func(c *openapi.Config) (eiamTokenClient, error) {
+		var ua string
+		if c.GlobalParameters != nil && c.GlobalParameters.Headers["user-agent"] != nil {
+			ua = *c.GlobalParameters.Headers["user-agent"]
+		}
+		if len(ua) > maxPluginUserAgentLength || !strings.HasPrefix(ua, "idaas-go-core-alibabacloud-authentication-plugin/unknown ") {
+			t.Fatalf("expected unknown fallback within 512 bytes, got %q", ua)
+		}
+		return &fakeTokenClient{response: tokenResponse(dara.String("token"), dara.Int64(60), dara.String("Bearer"))}, nil
+	}, time.Now)
+	if _, e := p.GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig()); e != nil {
+		t.Fatalf("oversized plugin version should fall back without error: %v", e)
+	}
+
+	// Custom HttpConfiguration.UserAgent override and non-blocking metadata sanitization.
+	pluginVersion = "0.0.0-dev"
+	overrideCfg := parityConfig()
+	overrideCfg.HttpConfiguration.UserAgent = "custom-plugin-ua/1.0"
+	pOverride := newCredentialProvider(func() (credentials.Credential, error) { return fakeCloudCredential{}, nil }, func(c *openapi.Config) (eiamTokenClient, error) {
+		var ua string
+		if c.GlobalParameters != nil && c.GlobalParameters.Headers["user-agent"] != nil {
+			ua = *c.GlobalParameters.Headers["user-agent"]
+		}
+		if ua != "custom-plugin-ua/1.0" {
+			t.Fatalf("expected custom UserAgent override, got %q", ua)
+		}
+		return &fakeTokenClient{response: tokenResponse(dara.String("token"), dara.Int64(60), dara.String("Bearer"))}, nil
+	}, time.Now)
+	if _, e := pOverride.GetIDaaSCredentialWithConfig(context.Background(), "a|read", overrideCfg); e != nil {
+		t.Fatalf("override failed: %v", e)
 	}
 }
 

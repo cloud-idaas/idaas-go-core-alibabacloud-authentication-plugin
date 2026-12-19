@@ -21,7 +21,9 @@ import (
 
 	"github.com/alibabacloud-go/tea/dara"
 	tea "github.com/alibabacloud-go/tea/tea"
+	"github.com/cloud-idaas/idaas-go-core-sdk/domain"
 	sdkerrors "github.com/cloud-idaas/idaas-go-core-sdk/errors"
+	"github.com/cloud-idaas/idaas-go-core-sdk/retry"
 )
 
 const (
@@ -88,13 +90,29 @@ func translateSDKError(err error, responseRequestID string) (result error) {
 		}
 	}
 
-	if safeDiagnosticValue(code) == "" {
+	requestID := responseRequestID
+	if data != nil && len(*data) <= 64<<10 {
+		response := domain.HttpResponse{Body: []byte(*data)}
+		if id := response.RequestId(); id != "" {
+			requestID = id
+		}
+		var payload domain.ErrResponse
+		if json.Unmarshal(response.Body, &payload) == nil && payload.GetErrorCode() != "" {
+			code = payload.GetErrorCode()
+		}
+	}
+	failure := wireFailure(statusCode, code, requestID)
+	if statusCode == 0 {
+		return failure
+	}
+	return sdkerrors.WithRetryMetadata(failure, retry.Snapshot(statusCode, nil))
+}
+
+func wireFailure(statusCode int, code, requestID string) error {
+	if !sdkerrors.IsBoundedErrorCode(code) {
 		code = errCodeGenerateOAuthToken
 	}
-	requestID := sdkErrorRequestID(data)
-	if requestID == "" {
-		requestID = responseRequestID
-	}
+	requestID = safeDiagnosticValue(requestID)
 	// Upstream messages and causes may contain credentials or response bodies.
 	// Keep only bounded diagnostic fields and the public error classification.
 	if statusCode >= 500 {
@@ -121,27 +139,9 @@ func safeErrorCause(err error) error {
 	}
 }
 
-func sdkErrorRequestID(data *string) string {
-	if data == nil || len(*data) > 64<<10 {
-		return ""
-	}
-	var fields struct {
-		RequestID string `json:"RequestId"`
-	}
-	if json.Unmarshal([]byte(*data), &fields) != nil {
-		return ""
-	}
-	return safeDiagnosticValue(fields.RequestID)
-}
-
 func safeDiagnosticValue(value string) string {
-	if len(value) > 128 {
-		return ""
+	if sdkerrors.IsValidRequestId(value) {
+		return value
 	}
-	for _, c := range value {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
-			return ""
-		}
-	}
-	return value
+	return ""
 }

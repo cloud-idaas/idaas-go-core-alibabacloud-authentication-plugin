@@ -19,26 +19,32 @@ import (
 	"strings"
 )
 
+const pluginModulePath = "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin"
+
 // Inject through -ldflags for source builds; installed modules use build metadata.
 var pluginVersion = "0.0.0-dev"
 
+func isUnstampedPluginVersion(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "" || v == "0.0.0-dev" || v == "(devel)" || v == "unknown"
+}
+
 func resolvePluginVersion() string {
-	if pluginVersion != "" && pluginVersion != "0.0.0-dev" {
-		return pluginVersion
+	if v := strings.TrimSpace(pluginVersion); !isUnstampedPluginVersion(v) {
+		return v
 	}
-	const path = "github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin"
 	if info, ok := debug.ReadBuildInfo(); ok {
 		modules := append([]*debug.Module{&info.Main}, info.Deps...)
 		for _, module := range modules {
-			if module.Path == path {
+			if module != nil && module.Path == pluginModulePath {
 				if module.Replace != nil {
 					module = module.Replace
 				}
-				if v := strings.TrimSpace(module.Version); v != "" && v != "(devel)" {
+				if v := strings.TrimSpace(module.Version); !isUnstampedPluginVersion(v) {
 					return v
 				}
 			}
 		}
 	}
-	return "0.0.0-dev"
+	return "unknown"
 }

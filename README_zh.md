@@ -59,7 +59,7 @@ EIAM `GenerateOauthToken`，请求签名由官方 OpenAPI 运行库处理。
 go get github.com/cloud-idaas/idaas-go-core-alibabacloud-authentication-plugin
 ```
 
-当前检出依赖已发布的 Core `v0.1.2-beta.0`：预热和刷新复用已解析的路由及连接池。
+当前分支依赖 Core `v0.1.3-beta.0`：预热和刷新复用已解析的路由及连接池。
 旧版 Core 配套行为见[兼容性说明](CHANGELOG.md#core-compatibility)。
 验证后续尚未发布的 Core 改动，见[未发布 Core 联验](CONTRIBUTING.md#testing-with-an-unreleased-core)。
 
@@ -222,7 +222,7 @@ EIAM 客户端接法：示例只解析一次代理路由，再将同一路由提
 |---|---|
 | `AlibabaCloudCredentialError` | 阿里云默认凭证链未找到凭证 |
 | `EIAMClientError` | EIAM OpenAPI 客户端创建失败 |
-| `GenerateOAuthTokenError` | EIAM `GenerateOauthToken` API 调用失败 |
+| `GenerateOAuthTokenError` | EIAM `GenerateOauthToken` 调用失败且无可用的服务端错误码 |
 | `InvalidTokenResponse` | EIAM 返回了不完整、为空或已过期的令牌 |
 | `ProxyError` | 无法连接选中的代理；检查代理地址和监听状态。请求不会回退为直连 |
 
@@ -238,6 +238,14 @@ EIAM API 返回 HTTP 错误时，按以下方式分类：
 
 取消 Context 后，调用方停止等待阿里云凭据查询。不支持 Context 的凭据源可能继续运行到自身超时。
 令牌缓存与轮转由 Core 管理。
+
+### 升级至 `v0.1.3-beta.0`
+
+将 `github.com/cloud-idaas/idaas-go-core-sdk/errors` 导入为 `coreerrors`。请把依赖 `GenerateOAuthTokenError` 兜底码的分支改为检查 `coreerrors.Classify(err)` 的 `Kind`、`StatusCode`、`ErrorCode` 和 `RequestId`。插件在 OpenAPI 处理响应前提取格式合法的服务端错误码、响应体或 `X-IDaaS-Request-Id` 等响应头中的请求 ID，并保留 `Retry-After`。POP 返回 HTTP 200、`code=401` 且缺少 `TokenResponse` 时按 401 认证失败处理。
+
+- HTTP 400 `Throttling.User` 仍是 `ClientError`，`coreerrors.IsThrottling(err)` 返回 `true`。HTTP 500 `UnauthorizedOperation` 仍是 `ServerError`，`coreerrors.IsRetryable(err)` 返回 `false`。
+- Core 的 `factory.Init` 只对预热限流和瞬态失败最多重试 3 次。每次重试前记录脱敏警告，本地等待依次为 250–500、500–1000、1000–2000 毫秒，有效 `Retry-After` 可延长单次等待至 5 秒，超过则停止。最终失败时返回错误并回到未初始化状态。请勿在 `WithHTTPClient` 注入的传输层叠加自动重试。
+- 普通续期失败时 Core 保留有效令牌并冷却，不执行预热重试。预取失败时两种模式均可返回有效值。进入 `stale` 后，只有 `LENIENT` 可在失败或冷却期间回退，`STRICT` 返回错误。过期令牌不可交付。
 
 ## 开发验证
 

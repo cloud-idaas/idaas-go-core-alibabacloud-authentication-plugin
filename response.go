@@ -75,7 +75,7 @@ func tokenResponseRequestID(response *eiamTokenResponse) string {
 			return id
 		}
 	}
-	for _, name := range []string{"x-acs-request-id", "x-request-id", "x-ca-request-id"} {
+	for _, name := range []string{"x-idaas-request-id", "x-acs-request-id", "x-request-id", "x-ca-request-id"} {
 		for key, value := range response.Headers {
 			if value != nil && strings.EqualFold(key, name) {
 				if id := safeDiagnosticValue(*value); id != "" {

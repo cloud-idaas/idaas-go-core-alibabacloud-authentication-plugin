@@ -68,6 +68,30 @@ func TestInsecureTLSIsRejectedBeforeCredentialLookup(t *testing.T) {
 	}
 }
 
+func TestPreciseWireFailure(t *testing.T) {
+	for _, c := range []struct {
+		status         int
+		body, code, id string
+		kind           sdkerrors.ErrorKind
+	}{
+		{200, `{"code":"401","request_id":"reqpre_body:1"}`, "401", "reqpre_body:1", sdkerrors.ErrorKindAuthDenied},
+		{400, `{"error_code":"Throttling.User","Code":"IAM.0003","requestId":"reqpre_body:2"}`, "Throttling.User", "reqpre_body:2", sdkerrors.ErrorKindThrottling},
+		{503, `{"error":"IAM.0003"}`, "IAM.0003", "reqpre_head", sdkerrors.ErrorKindAuthDenied},
+		{503, "<html>secret response</html>", errCodeGenerateOAuthToken, "reqpre_head", sdkerrors.ErrorKindTransient},
+	} {
+		wire := &errorResponseWire{status: c.status, body: c.body, headers: http.Header{"X-IDaaS-Request-Id": {"reqpre_head"}, "X-Acs-Request-Id": {"ignore"}}}
+		_, err := newRetryBridgeProvider(t, wire).GetIDaaSCredentialWithConfig(context.Background(), "a|read", parityConfig())
+		got := sdkerrors.Classify(err)
+		status := c.status
+		if status == 200 {
+			status = 401
+		}
+		if got.StatusCode != status || got.Kind != c.kind || got.ErrorCode != c.code || got.RequestId != c.id {
+			t.Errorf("%d: %+v", status, got)
+		}
+	}
+}
+
 func TestOfficialSDKErrorsRedactCredentialsAndKeepRequestID(t *testing.T) {
 	const marker = "synthetic-review-sensitive-token"
 	for _, status := range []int{403, 503} {

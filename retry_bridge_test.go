@@ -164,11 +164,13 @@ func TestOfficialRuntimeBodyReadFailureRetryMetadata(t *testing.T) {
 
 type retryOutcomeWire struct {
 	parityWire
-	response *domain.HttpResponse
-	err      error
+	lastUserAgent string
+	response      *domain.HttpResponse
+	err           error
 }
 
-func (w *retryOutcomeWire) ExecuteContext(context.Context, *domain.HttpRequest) (*domain.HttpResponse, error) {
+func (w *retryOutcomeWire) ExecuteContext(_ context.Context, req *domain.HttpRequest) (*domain.HttpResponse, error) {
+	w.lastUserAgent = req.Headers["User-Agent"]
 	return w.response, w.err
 }
 
@@ -209,7 +211,7 @@ func TestOfficialRuntimeRetrySnapshotPriority(t *testing.T) {
 }
 
 func TestOfficialRuntimeRetrySnapshotResetsBetweenCalls(t *testing.T) {
-	for _, last := range []string{"missing", "invalid", "transport", "validation"} {
+	for _, last := range []string{"missing", "invalid", "transport", "validation", "invalid user agent"} {
 		t.Run(last, func(t *testing.T) {
 			wire := &retryOutcomeWire{response: &domain.HttpResponse{StatusCode: 503,
 				Headers: http.Header{"Content-Type": {"application/json"}, "Retry-After": {"120"}},
@@ -233,8 +235,22 @@ func TestOfficialRuntimeRetrySnapshotResetsBetweenCalls(t *testing.T) {
 					case "transport":
 						wire.response = nil
 						wire.err = errors.New("synthetic transport failure")
-					case "validation":
+					case "invalid user agent":
 						req, reqErr := http.NewRequest(http.MethodPost, "https://eiam.cn-hangzhou.aliyuncs.com/", nil)
+						if reqErr != nil {
+							t.Fatal(reqErr)
+						}
+						req.Header["User-Agent"] = []string{"invalid\nvalue"}
+						resp, callErr := bridge.Call(req, nil)
+						if callErr != nil || resp == nil || resp.StatusCode != 503 || wire.lastUserAgent != bridge.fallbackUserAgent() || wire.lastUserAgent == "" {
+							t.Fatal("invalid user agent did not fall back to the SDK value", callErr)
+						}
+						_ = resp.Body.Close()
+						return nil, callErr
+					case "validation":
+						// Invalid user agents now use a fallback. An oversized body
+						// exercises validation before the network boundary.
+						req, reqErr := http.NewRequest(http.MethodPost, "https://eiam.cn-hangzhou.aliyuncs.com/", strings.NewReader(strings.Repeat("x", (4<<20)+1)))
 						if reqErr != nil {
 							t.Fatal(reqErr)
 						}
@@ -253,7 +269,7 @@ func TestOfficialRuntimeRetrySnapshotResetsBetweenCalls(t *testing.T) {
 			if _, valid := metadata.NotBefore(); valid {
 				t.Fatal("last call inherited a previous response deadline")
 			}
-			if (last == "missing" || last == "invalid") && metadata.HTTPStatus() != 503 {
+			if (last == "missing" || last == "invalid" || last == "invalid user agent") && metadata.HTTPStatus() != 503 {
 				t.Fatal("last response snapshot lost its status")
 			}
 			if (last == "transport" || last == "validation") && metadata != (retry.Metadata{}) {
